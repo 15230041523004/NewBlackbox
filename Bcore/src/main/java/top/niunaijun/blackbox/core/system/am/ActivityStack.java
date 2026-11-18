@@ -338,6 +338,12 @@ public class ActivityStack {
     }
 
     private ComponentName stubComponent(ActivityInfo activityInfo, int vpid, boolean translucent) {
+        if (!translucent && activityInfo != null) {
+            String alias = top.niunaijun.blackbox.proxy.GuestTaskAlias.component(activityInfo.packageName, vpid);
+            if (alias != null) {
+                return new ComponentName(BlackBoxCore.getHostPkg(), alias);
+            }
+        }
         if (translucent) {
             return new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.TransparentProxyActivity(vpid));
         }
