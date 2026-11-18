@@ -143,6 +143,7 @@ public final class AppInstrumentation extends BaseInstrumentationDelegate implem
         checkActivity(activity);
         super.callActivityOnCreate(activity, icicle, persistentState);
         top.niunaijun.blackbox.utils.compat.TaskDescriptionCompat.apply(activity);
+        top.niunaijun.blackbox.utils.compat.GuestNotificationManager.onActivityCreate(activity);
     }
 
     @Override
@@ -150,12 +151,20 @@ public final class AppInstrumentation extends BaseInstrumentationDelegate implem
         checkActivity(activity);
         super.callActivityOnCreate(activity, icicle);
         top.niunaijun.blackbox.utils.compat.TaskDescriptionCompat.apply(activity);
+        top.niunaijun.blackbox.utils.compat.GuestNotificationManager.onActivityCreate(activity);
     }
 
     @Override
     public void callActivityOnResume(Activity activity) {
         super.callActivityOnResume(activity);
         top.niunaijun.blackbox.utils.compat.TaskDescriptionCompat.apply(activity);
+        top.niunaijun.blackbox.utils.compat.GuestNotificationManager.onActivityResume(activity);
+    }
+
+    @Override
+    public void callActivityOnDestroy(Activity activity) {
+        top.niunaijun.blackbox.utils.compat.GuestNotificationManager.onActivityDestroy(activity);
+        super.callActivityOnDestroy(activity);
     }
 
     @Override

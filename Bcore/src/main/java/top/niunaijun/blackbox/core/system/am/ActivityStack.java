@@ -35,7 +35,6 @@ import top.niunaijun.blackbox.core.system.ProcessRecord;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.pm.PackageManagerCompat;
 import top.niunaijun.blackbox.proxy.ProxyActivity;
-import top.niunaijun.blackbox.proxy.GuestTaskAlias;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.utils.ComponentUtils;
@@ -339,12 +338,6 @@ public class ActivityStack {
     }
 
     private ComponentName stubComponent(ActivityInfo activityInfo, int vpid, boolean translucent) {
-        if (!translucent && activityInfo != null) {
-            String alias = GuestTaskAlias.component(activityInfo.packageName, vpid);
-            if (alias != null) {
-                return new ComponentName(BlackBoxCore.getHostPkg(), alias);
-            }
-        }
         if (translucent) {
             return new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.TransparentProxyActivity(vpid));
         }

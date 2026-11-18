@@ -25,17 +25,7 @@ public final class GuestTaskAlias {
     }
 
     public static String component(String packageName, int vpid) {
-        if (vpid < 0) {
-            return null;
-        }
-        ensureLoaded();
-        if (sSlots <= 0 || vpid >= sSlots) {
-            return null;
-        }
-        if (packageName != null && sPackages.contains(packageName)) {
-            return "com.blacktwin.alias." + packageName.replace('.', '_') + "_P" + vpid;
-        }
-        return "com.blacktwin.alias.generic_guest_P" + vpid;
+        return null;
     }
 
     private static void ensureLoaded() {
