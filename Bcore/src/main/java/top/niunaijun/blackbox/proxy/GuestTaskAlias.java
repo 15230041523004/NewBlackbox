@@ -1,6 +1,9 @@
 package top.niunaijun.blackbox.proxy;
 
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -17,6 +20,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
  * PackageManager cannot be used here: the server process hook would miss host aliases.
  */
 public final class GuestTaskAlias {
+    private static final String TAG = "GuestTaskAlias";
     private static volatile Set<String> sPackages = Collections.emptySet();
     private static volatile int sSlots;
     private static volatile boolean sLoaded;
@@ -29,13 +33,40 @@ public final class GuestTaskAlias {
             return null;
         }
         ensureLoaded();
-        if (sSlots <= 0 || vpid >= sSlots) {
+        if (sSlots <= 0) {
             return null;
         }
+        int slot = vpid % sSlots;
+        String alias;
         if (packageName != null && sPackages.contains(packageName)) {
-            return "com.blacktwin.alias." + packageName.replace('.', '_') + "_P" + vpid;
+            alias = "com.blacktwin.alias." + packageName.replace('.', '_') + "_P" + slot;
+        } else {
+            alias = "com.blacktwin.alias.generic_guest_P" + slot;
         }
-        return "com.blacktwin.alias.generic_guest_P" + vpid;
+        enableAlias(alias);
+        return alias;
+    }
+
+    public static void enableAlias(String alias) {
+        if (alias == null) {
+            return;
+        }
+        try {
+            Context context = BlackBoxCore.getContext();
+            if (context != null) {
+                PackageManager pm = context.getPackageManager();
+                ComponentName cn = new ComponentName(BlackBoxCore.getHostPkg(), alias);
+                int state = pm.getComponentEnabledSetting(cn);
+                if (state != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                    pm.setComponentEnabledSetting(cn,
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP);
+                    Log.d(TAG, "Enabled guest alias: " + alias);
+                }
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to enable guest alias: " + alias, t);
+        }
     }
 
     private static void ensureLoaded() {

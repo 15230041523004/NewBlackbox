@@ -85,8 +85,9 @@ public class TaskDescriptionCompat {
             label = getTaskDescriptionLabel(userId, appLabel);
         }
 
-        Bitmap badgedIcon = GuestIconLoader.load(packageName, userId, null);
-        return create(label, badgedIcon, primaryColor);
+        // Pass null for icon so the framework preserves the activity alias's
+        // full-bleed 3D glassmorphic adaptive mipmap without downscaling or white frame wrapping
+        return create(label, null, primaryColor);
     }
 
     /** Apply after startup/splash transitions and guest task-description updates. */
@@ -115,8 +116,9 @@ public class TaskDescriptionCompat {
             } catch (Throwable ignored) {
             }
 
-            Bitmap badgedIcon = GuestIconLoader.load(packageName, userId, activity);
-            ActivityManager.TaskDescription td = create(label, badgedIcon, primaryColor);
+            // Pass null icon so system Recents retains the activity alias's
+            // full-bleed 3D glassmorphism border icon along the outer circle
+            ActivityManager.TaskDescription td = create(label, null, primaryColor);
 
             try {
                 sApplying.set(Boolean.TRUE);
@@ -125,8 +127,8 @@ public class TaskDescriptionCompat {
                 sApplying.remove();
             }
 
-            Slog.d("GuestTaskIcon", "Applied badged TaskDescription for " + packageName
-                    + " (task=" + activity.getTaskId() + ", hasIcon=" + (badgedIcon != null) + ")");
+            Slog.d("GuestTaskIcon", "Applied label TaskDescription for " + packageName
+                    + " (task=" + activity.getTaskId() + ", label=" + label + ")");
         } catch (Throwable error) {
             Slog.w("GuestTaskIcon", "Cannot update guest task icon: " + error.getMessage());
         }

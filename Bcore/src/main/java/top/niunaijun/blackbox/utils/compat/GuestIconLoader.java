@@ -68,15 +68,11 @@ public final class GuestIconLoader {
             return null;
         }
 
-        Bitmap badgedBitmap = applyBadge(rawBitmap, size);
-        if (badgedBitmap == null) {
-            badgedBitmap = rawBitmap;
-        }
-
+        // Return pure original icon from guest APK without badging or alteration
         synchronized (CACHE) {
-            CACHE.put(baseKey, badgedBitmap);
+            CACHE.put(baseKey, rawBitmap);
         }
-        return badgedBitmap;
+        return rawBitmap;
     }
 
     public static boolean isAlreadyBadged(Bitmap bitmap) {
@@ -90,61 +86,8 @@ public final class GuestIconLoader {
     }
 
     public static Bitmap applyBadge(Bitmap source, int size) {
-        if (source == null || size <= 0) {
-            return source;
-        }
-        if (isAlreadyBadged(source)) {
-            return source;
-        }
-
-        try {
-            Bitmap badged = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(badged);
-
-            // Draw original icon scaled to size x size
-            if (source.getWidth() == size && source.getHeight() == size) {
-                canvas.drawBitmap(source, 0f, 0f, null);
-            } else {
-                Rect srcRect = new Rect(0, 0, source.getWidth(), source.getHeight());
-                Rect dstRect = new Rect(0, 0, size, size);
-                Paint filterPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-                canvas.drawBitmap(source, srcRect, dstRect, filterPaint);
-            }
-
-            // Blue indicator badge in the bottom-right corner
-            float dotRadius = size * 0.14f;
-            float margin = size * 0.05f;
-            float cx = size - dotRadius - margin;
-            float cy = size - dotRadius - margin;
-
-            // 1. Dark contrast ring (separates against white/light backgrounds)
-            Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            ringPaint.setStyle(Paint.Style.FILL);
-            ringPaint.setColor(0xFF0B1220);
-            canvas.drawCircle(cx, cy, dotRadius + (size * 0.025f), ringPaint);
-
-            // 2. White outer border (separates against dark backgrounds)
-            ringPaint.setColor(0xFFFFFFFF);
-            canvas.drawCircle(cx, cy, dotRadius + (size * 0.012f), ringPaint);
-
-            // 3. Vibrant BlackTwin Neon Blue fill
-            Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            dotPaint.setStyle(Paint.Style.FILL);
-            dotPaint.setColor(0xFF3875FF);
-            canvas.drawCircle(cx, cy, dotRadius, dotPaint);
-
-            // 4. Glowing inner core (specular LED highlight)
-            Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            glowPaint.setStyle(Paint.Style.FILL);
-            glowPaint.setColor(0xFFB8C4FF);
-            canvas.drawCircle(cx - (dotRadius * 0.25f), cy - (dotRadius * 0.25f), dotRadius * 0.35f, glowPaint);
-
-            markBadged(badged);
-            return badged;
-        } catch (Throwable t) {
-            Slog.w(TAG, "Failed to apply badge: " + t.getMessage());
-            return source;
-        }
+        // Do not alter or badge middle/splash icon; preserve 100% genuine application icon
+        return source;
     }
 
     public static CharSequence loadLabel(String packageName, int userId) {
