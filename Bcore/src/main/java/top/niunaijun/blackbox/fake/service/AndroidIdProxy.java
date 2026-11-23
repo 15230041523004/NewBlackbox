@@ -33,18 +33,7 @@ public class AndroidIdProxy extends ClassInvocationStub {
     public static class GetAndroidId extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            try {
-                Slog.d(TAG, "AndroidId: Handling getAndroidId call");
-                Object result = method.invoke(who, args);
-                if (result == null || "0".equals(result.toString()) || "".equals(result.toString())) {
-                    Slog.w(TAG, "AndroidId: Invalid Android ID detected, returning mock ID");
-                    return generateMockAndroidId();
-                }
-                return result;
-            } catch (Exception e) {
-                Slog.w(TAG, "AndroidId: GetAndroidId error, returning mock ID", e);
-                return generateMockAndroidId();
-            }
+            return getIsolatedAndroidId();
         }
     }
 
@@ -53,23 +42,15 @@ public class AndroidIdProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             try {
-                Slog.d(TAG, "AndroidId: Handling getString call");
-                Object result = method.invoke(who, args);
-                
-                
                 if (args != null && args.length > 0 && args[0] instanceof String) {
                     String key = (String) args[0];
                     if (key.contains("android_id") || key.contains("ANDROID_ID") || 
                         key.contains("secure_id") || key.contains("device_id")) {
-                        if (result == null || "0".equals(result.toString()) || "".equals(result.toString())) {
-                            Slog.w(TAG, "AndroidId: Invalid Android ID string detected, returning mock ID");
-                            return generateMockAndroidId();
-                        }
+                        return getIsolatedAndroidId();
                     }
                 }
-                return result;
+                return method.invoke(who, args);
             } catch (Exception e) {
-                Slog.w(TAG, "AndroidId: GetString error, returning original result", e);
                 return method.invoke(who, args);
             }
         }
@@ -80,23 +61,15 @@ public class AndroidIdProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             try {
-                Slog.d(TAG, "AndroidId: Handling getLong call");
-                Object result = method.invoke(who, args);
-                
-                
                 if (args != null && args.length > 0 && args[0] instanceof String) {
                     String key = (String) args[0];
                     if (key.contains("android_id") || key.contains("ANDROID_ID") || 
                         key.contains("secure_id") || key.contains("device_id")) {
-                        if (result == null || ((Number) result).longValue() == 0) {
-                            Slog.w(TAG, "AndroidId: Invalid Android ID long detected, returning mock ID");
-                            return generateMockAndroidIdLong();
-                        }
+                        return getIsolatedAndroidIdLong();
                     }
                 }
-                return result;
+                return method.invoke(who, args);
             } catch (Exception e) {
-                Slog.w(TAG, "AndroidId: GetLong error, returning original result", e);
                 return method.invoke(who, args);
             }
         }
@@ -107,23 +80,15 @@ public class AndroidIdProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             try {
-                Slog.d(TAG, "AndroidId: Handling get call");
-                Object result = method.invoke(who, args);
-                
-                
                 if (args != null && args.length > 0 && args[0] instanceof String) {
                     String key = (String) args[0];
                     if (key.contains("android_id") || key.contains("ANDROID_ID") || 
                         key.contains("secure_id") || key.contains("device_id")) {
-                        if (result == null || "0".equals(result.toString()) || "".equals(result.toString())) {
-                            Slog.w(TAG, "AndroidId: Invalid Android ID get detected, returning mock ID");
-                            return generateMockAndroidId();
-                        }
+                        return getIsolatedAndroidId();
                     }
                 }
-                return result;
+                return method.invoke(who, args);
             } catch (Exception e) {
-                Slog.w(TAG, "AndroidId: Get error, returning original result", e);
                 return method.invoke(who, args);
             }
         }
@@ -134,44 +99,46 @@ public class AndroidIdProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             try {
-                Slog.d(TAG, "AndroidId: Handling read call");
-                Object result = method.invoke(who, args);
-                
-                
                 if (args != null && args.length > 0 && args[0] instanceof String) {
                     String key = (String) args[0];
                     if (key.contains("android_id") || key.contains("ANDROID_ID") || 
                         key.contains("secure_id") || key.contains("device_id")) {
-                        if (result == null || "0".equals(result.toString()) || "".equals(result.toString())) {
-                            Slog.w(TAG, "AndroidId: Invalid Android ID read detected, returning mock ID");
-                            return generateMockAndroidId();
-                        }
+                        return getIsolatedAndroidId();
                     }
                 }
-                return result;
+                return method.invoke(who, args);
             } catch (Exception e) {
-                Slog.w(TAG, "AndroidId: Read error, returning original result", e);
                 return method.invoke(who, args);
             }
         }
     }
 
-    
-    private static String generateMockAndroidId() {
-        
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 16; i++) {
-            sb.append(Integer.toHexString((int) (Math.random() * 16)));
+    public static String getIsolatedAndroidId() {
+        try {
+            top.niunaijun.blackbox.utils.GuestFingerprint fp = top.niunaijun.blackbox.utils.GuestFingerprint.get();
+            if (fp != null && fp.active && fp.androidId != null && !fp.androidId.isEmpty()) {
+                return fp.androidId;
+            }
+        } catch (Throwable ignored) {
         }
-        String mockId = sb.toString().toUpperCase();
-        Slog.d(TAG, "AndroidId: Generated mock Android ID: " + mockId);
-        return mockId;
+        int userId = top.niunaijun.blackbox.app.BActivityThread.getUserId();
+        String pkg = top.niunaijun.blackbox.app.BActivityThread.getAppPackageName();
+        if (pkg == null) pkg = "guest";
+        long hash = 0xcbf29ce484222325L;
+        String seed = "btwin_aid_" + userId + "_" + pkg;
+        for (byte b : seed.getBytes()) {
+            hash ^= (b & 0xff);
+            hash *= 0x100000001b3L;
+        }
+        return String.format("%016x", hash);
     }
 
-    private static Long generateMockAndroidIdLong() {
-        
-        long mockId = (long) (Math.random() * Long.MAX_VALUE);
-        Slog.d(TAG, "AndroidId: Generated mock Android ID long: " + mockId);
-        return mockId;
+    public static Long getIsolatedAndroidIdLong() {
+        try {
+            String hex = getIsolatedAndroidId();
+            return Long.parseUnsignedLong(hex, 16);
+        } catch (Throwable t) {
+            return 1234567890123456789L;
+        }
     }
 }

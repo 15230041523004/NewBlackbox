@@ -16,6 +16,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import black.android.app.BRActivityThread;
@@ -96,9 +97,15 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             Intent intent = (Intent) args[0];
             String resolvedType = (String) args[1];
             int flags = MethodParameterUtils.toInt(args[2]);
-            ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveIntent(intent, resolvedType, flags, BlackBoxCore.getUserId());
+            ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveIntent(intent, resolvedType, flags, BActivityThread.getUserId());
             if (resolveInfo != null) {
                 return resolveInfo;
+            }
+            if (intent != null) {
+                String action = intent.getAction();
+                if (action != null && (action.contains("AccountAuthenticator") || action.contains("AUTHENTICATE") || action.contains("passport") || action.contains("sso"))) {
+                    return null;
+                }
             }
             return method.invoke(who, args);
         }
@@ -114,13 +121,19 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             if (GmsCallingIdentity.isGms(intent)) {
                 return method.invoke(who, args);
             }
-            ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, flags, resolvedType, BlackBoxCore.getUserId());
+            ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, flags, resolvedType, BActivityThread.getUserId());
             if (resolveInfo != null && resolveInfo.serviceInfo != null
                     && isHostPlatformPackage(resolveInfo.serviceInfo.packageName)) {
                 resolveInfo = null;
             }
             if (resolveInfo != null) {
                 return resolveInfo;
+            }
+            if (intent != null) {
+                String action = intent.getAction();
+                if (action != null && (action.contains("AccountAuthenticator") || action.contains("AUTHENTICATE") || action.contains("passport") || action.contains("sso"))) {
+                    return null;
+                }
             }
             return method.invoke(who, args);
         }
@@ -130,6 +143,24 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         return "com.google.android.gms".equals(packageName)
                 || "com.google.android.gsf".equals(packageName)
                 || "com.android.vending".equals(packageName);
+    }
+
+    private static boolean isSafeHostAuthority(String authority) {
+        if (authority == null) return false;
+        String lower = authority.toLowerCase();
+        if (lower.contains("passport") || lower.contains("sso") || lower.contains("yandex")
+                || lower.contains("vk.") || lower.contains("google.android.apps")
+                || lower.contains("telegram") || lower.contains("whatsapp")
+                || lower.contains("sber") || lower.contains("tinkoff") || lower.contains("bank")) {
+            return false;
+        }
+        return authority.equals("settings")
+                || authority.equals("media")
+                || authority.equals("telephony")
+                || authority.equals("downloads")
+                || authority.equals("com.android.providers.media.documents")
+                || authority.equals("com.android.providers.downloads.documents")
+                || authority.equals("com.android.externalstorage.documents");
     }
 
     @ProxyMethod("setComponentEnabledSetting")
@@ -305,17 +336,74 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
             String type = MethodParameterUtils.getFirstParam(args, String.class);
-            Integer flags = MethodParameterUtils.getFirstParam(args, Integer.class);
+            int flags = 0;
+            if (args != null && args.length > 2 && args[2] != null) {
+                flags = MethodParameterUtils.toInt(args[2]);
+            }
             List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryBroadcastReceivers(intent, flags, type, BActivityThread.getUserId());
+            if (resolves == null) {
+                resolves = Collections.emptyList();
+            }
             Slog.d(TAG, "queryIntentReceivers: " + resolves);
 
-            
             if (BuildCompat.isN()) {
                 return ParceledListSliceCompat.create(resolves);
             }
 
-            
             return resolves;
+        }
+    }
+
+    @ProxyMethod("queryIntentServices")
+    public static class QueryIntentServices extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
+            int flags = 0;
+            if (args != null && args.length > 2 && args[2] != null) {
+                flags = MethodParameterUtils.toInt(args[2]);
+            }
+            List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryIntentServices(intent, flags, BActivityThread.getUserId());
+            if (resolves != null && !resolves.isEmpty()) {
+                if (BuildCompat.isN()) {
+                    return ParceledListSliceCompat.create(resolves);
+                }
+                return resolves;
+            }
+            if (intent != null) {
+                String action = intent.getAction();
+                if (action != null && (action.contains("AccountAuthenticator") || action.contains("AUTHENTICATE") || action.contains("passport") || action.contains("sso"))) {
+                    return BuildCompat.isN() ? ParceledListSliceCompat.create(Collections.emptyList()) : Collections.emptyList();
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("queryIntentActivities")
+    public static class QueryIntentActivities extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
+            String type = MethodParameterUtils.getFirstParam(args, String.class);
+            int flags = 0;
+            if (args != null && args.length > 2 && args[2] != null) {
+                flags = MethodParameterUtils.toInt(args[2]);
+            }
+            List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryIntentActivities(intent, flags, type, BActivityThread.getUserId());
+            if (resolves != null && !resolves.isEmpty()) {
+                if (BuildCompat.isN()) {
+                    return ParceledListSliceCompat.create(resolves);
+                }
+                return resolves;
+            }
+            if (intent != null) {
+                String action = intent.getAction();
+                if (action != null && (action.contains("AccountAuthenticator") || action.contains("AUTHENTICATE") || action.contains("passport") || action.contains("sso"))) {
+                    return BuildCompat.isN() ? ParceledListSliceCompat.create(Collections.emptyList()) : Collections.emptyList();
+                }
+            }
+            return method.invoke(who, args);
         }
     }
 
@@ -327,7 +415,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             int flags = MethodParameterUtils.toInt(args[1]);
             ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().resolveContentProvider(authority, flags, BActivityThread.getUserId());
             if (providerInfo == null) {
-                return method.invoke(who, args);
+                if (isSafeHostAuthority(authority)) {
+                    return method.invoke(who, args);
+                }
+                return null;
             }
             return providerInfo;
         }

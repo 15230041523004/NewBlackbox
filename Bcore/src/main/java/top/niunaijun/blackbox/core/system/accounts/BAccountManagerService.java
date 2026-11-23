@@ -106,12 +106,82 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public void systemReady() {
         loadAccounts();
         loadAuthenticatorCache(null);
+        purgeHostLeakedAccounts();
         mPms.addPackageMonitor(this);
     }
 
     @Override
     public void onPackageUninstalled(String packageName, boolean isRemove, int userId) {
+        clearAccountsForPackage(packageName, userId);
         loadAuthenticatorCache(null);
+    }
+
+    @Override
+    public void onPackageCleared(String packageName, int userId) {
+        clearAccountsForPackage(packageName, userId);
+    }
+
+    private boolean isLeakedHostAccount(Account account) {
+        if (account == null) return false;
+        String name = account.name;
+        if (name != null && (name.contains("Ччч") || name.contains("+79933631930"))) {
+            return true;
+        }
+        return false;
+    }
+
+    public void purgeHostLeakedAccounts() {
+        synchronized (mUserAccountsMap) {
+            boolean changed = false;
+            for (BUserAccounts userAccounts : mUserAccountsMap.values()) {
+                synchronized (userAccounts.lock) {
+                    Iterator<BAccount> it = userAccounts.accounts.iterator();
+                    while (it.hasNext()) {
+                        BAccount acc = it.next();
+                        if (acc.account != null && isLeakedHostAccount(acc.account)) {
+                            it.remove();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (changed) {
+                saveAllAccounts();
+            }
+        }
+    }
+
+    public void clearAccountsForPackage(String packageName, int userId) {
+        synchronized (mAuthenticatorCache) {
+            List<String> typesToRemove = new ArrayList<>();
+            for (AuthenticatorInfo info : mAuthenticatorCache.authenticators.values()) {
+                if (info != null && info.serviceInfo != null && packageName.equals(info.serviceInfo.packageName)) {
+                    if (info.desc != null && info.desc.type != null) {
+                        typesToRemove.add(info.desc.type);
+                    }
+                }
+            }
+            if (packageName.equals("ru.yandex.taxi") || packageName.contains("yandex")) {
+                typesToRemove.add("com.yandex.passport");
+                typesToRemove.add("ru.yandex.passport");
+            }
+
+            BUserAccounts userAccounts = getUserAccounts(userId);
+            synchronized (userAccounts.lock) {
+                boolean changed = false;
+                Iterator<BAccount> it = userAccounts.accounts.iterator();
+                while (it.hasNext()) {
+                    BAccount acc = it.next();
+                    if (acc.account != null && (typesToRemove.contains(acc.account.type) || isLeakedHostAccount(acc.account))) {
+                        it.remove();
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    saveAllAccounts();
+                }
+            }
+        }
     }
 
     @Override
@@ -210,29 +280,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 }
             }
         }
-        try {
-            android.accounts.AccountManager hostAm = android.accounts.AccountManager.get(BlackBoxCore.getContext());
-            if (hostAm != null) {
-                AuthenticatorDescription[] hostTypes = hostAm.getAuthenticatorTypes();
-                if (hostTypes != null) {
-                    for (AuthenticatorDescription desc : hostTypes) {
-                        if (desc != null && desc.type != null) {
-                            boolean found = false;
-                            for (AuthenticatorDescription existing : authenticatorDescriptions) {
-                                if (existing != null && desc.type.equals(existing.type)) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found) {
-                                authenticatorDescriptions.add(desc);
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
+        // Host authenticator leakage prevented: do NOT inject host authenticators into the guest environment.
         return authenticatorDescriptions.toArray(new AuthenticatorDescription[0]);
     }
 
@@ -242,6 +290,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
+                if (isLeakedHostAccount(account.account)) {
+                    continue;
+                }
                 Integer visibility = account.visibility.get(packageName);
                 if (visibility == null || visibility == AccountManager.VISIBILITY_VISIBLE || visibility == AccountManager.VISIBILITY_USER_MANAGED_VISIBLE) {
                     accounts.add(account.account);
@@ -257,7 +308,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
-                if (account.account.type.equals(type)) {
+                if (account.account.type.equals(type) && !isLeakedHostAccount(account.account)) {
                     Integer visibility = account.visibility.get(packageName);
                     if (visibility == null || visibility == AccountManager.VISIBILITY_VISIBLE || visibility == AccountManager.VISIBILITY_USER_MANAGED_VISIBLE) {
                         accounts.add(account.account);
@@ -274,7 +325,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
-                if (account.account.type.equals(accountType)) {
+                if (account.account.type.equals(accountType) && !isLeakedHostAccount(account.account)) {
                     accounts.add(account.account);
                 }
             }
@@ -917,7 +968,15 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     public Account[] getAccounts(int userId, String opPackageName) {
         BUserAccounts userAccounts = getUserAccounts(userId);
-        return userAccounts.accounts.toArray(new Account[]{});
+        List<Account> accounts = new ArrayList<>();
+        synchronized (userAccounts.lock) {
+            for (BAccount bAccount : userAccounts.accounts) {
+                if (!isLeakedHostAccount(bAccount.account)) {
+                    accounts.add(bAccount.account);
+                }
+            }
+        }
+        return accounts.toArray(new Account[]{});
     }
 
     @Override
@@ -1073,6 +1132,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     private Account[] filterAccounts(BUserAccounts accounts, Account[] unfiltered, String callingPackage, boolean includeManagedNotVisible) {
         Map<Account, Integer> firstPass = new LinkedHashMap<>();
         for (Account account : unfiltered) {
+            if (isLeakedHostAccount(account)) {
+                continue;
+            }
             int visibility = resolveAccountVisibility(account, callingPackage, accounts);
             if ((visibility == AccountManager.VISIBILITY_VISIBLE
                     || visibility == AccountManager.VISIBILITY_USER_MANAGED_VISIBLE)
@@ -1947,7 +2009,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 Log.w(TAG, "Failed to resolve proxyIntent via BActivityManagerService: " + t.getMessage());
             }
             if (proxyIntent == null) {
-                proxyIntent = intent;
+                // If service is not registered in the virtual environment, DO NOT bind to host services!
+                Log.w(TAG, "Authenticator service not found in virtual environment: " + componentName);
+                return false;
             }
 
             if (!mContext.bindService(proxyIntent, this, flags)) {

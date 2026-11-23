@@ -88,59 +88,18 @@ public class IAccountManagerProxy extends BinderInvocationStub {
                 }
             } catch (Throwable ignored) {
             }
-
-            try {
-                Object hostResult = method.invoke(who, args);
-                if (hostResult instanceof AuthenticatorDescription[]) {
-                    for (AuthenticatorDescription hd : (AuthenticatorDescription[]) hostResult) {
-                        if (hd != null) {
-                            boolean found = false;
-                            for (AuthenticatorDescription ed : result) {
-                                if (ed.type != null && ed.type.equals(hd.type)) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found) result.add(hd);
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-
-            String currentPkg = BActivityThread.getAppPackageName();
-            if (currentPkg == null || currentPkg.isEmpty()) {
-                currentPkg = "ru.yandex.taxi";
-            }
-
-            boolean hasPassport = false;
-            for (int i = 0; i < result.size(); i++) {
-                AuthenticatorDescription ed = result.get(i);
-                if (ed != null) {
-                    if ("com.yandex.passport".equals(ed.type) || "passport".equals(ed.type)) {
-                        if (ed.packageName == null || ed.packageName.isEmpty()) {
-                            ed = new AuthenticatorDescription(ed.type, currentPkg, ed.labelId, ed.iconId, ed.smallIconId, ed.accountPreferencesId);
-                            result.set(i, ed);
-                        }
-                        if ("com.yandex.passport".equals(ed.type)) {
-                            hasPassport = true;
-                        }
-                    } else if (ed.packageName == null || ed.packageName.isEmpty()) {
-                        ed = new AuthenticatorDescription(ed.type, currentPkg, ed.labelId, ed.iconId, ed.smallIconId, ed.accountPreferencesId);
-                        result.set(i, ed);
-                    }
-                }
-            }
-
-            if (!hasPassport) {
-                result.add(new AuthenticatorDescription("com.yandex.passport", currentPkg, 0, 0, 0, 0));
-            }
-
-            for (AuthenticatorDescription ed : result) {
-                Slog.d(TAG, "AuthenticatorType: type=" + ed.type + ", pkg=" + ed.packageName);
-            }
-
             return result.toArray(new AuthenticatorDescription[0]);
+        }
+    }
+
+    @ProxyMethod("getAccounts")
+    public static class getAccounts extends MethodHook {
+
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String type = (args != null && args.length > 0 && args[0] instanceof String) ? (String) args[0] : null;
+            Account[] accounts = BAccountManager.get().getAccountsAsUser(type);
+            return accounts != null ? accounts : new Account[0];
         }
     }
 

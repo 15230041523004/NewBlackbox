@@ -50,7 +50,7 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String imei = spoofedImei(args);
-            return imei != null ? imei : Md5Utils.md5(BlackBoxCore.getHostPkg());
+            return imei != null ? imei : getFallbackImei(GuestFingerprint.slot(args));
         }
     }
 
@@ -59,7 +59,7 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String imei = spoofedImei(args);
-            return imei != null ? imei : Md5Utils.md5(BlackBoxCore.getHostPkg());
+            return imei != null ? imei : getFallbackImei(GuestFingerprint.slot(args));
         }
     }
 
@@ -68,7 +68,7 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String imei = spoofedImei(args);
-            return imei != null ? imei : Md5Utils.md5(BlackBoxCore.getHostPkg());
+            return imei != null ? imei : getFallbackImei(GuestFingerprint.slot(args));
         }
     }
 
@@ -126,7 +126,7 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String imei = spoofedImei(args);
-            return imei != null ? imei : Md5Utils.md5(BlackBoxCore.getHostPkg());
+            return imei != null ? imei : getFallbackImei(GuestFingerprint.slot(args));
         }
     }
 
@@ -203,5 +203,30 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
         if (!fp.active) return null;
         String imei = fp.imei(GuestFingerprint.slot(args));
         return imei.length() == 0 ? null : imei;
+    }
+
+    public static String getFallbackImei(int slot) {
+        int userId = top.niunaijun.blackbox.app.BActivityThread.getUserId();
+        String pkg = top.niunaijun.blackbox.app.BActivityThread.getAppPackageName();
+        if (pkg == null) pkg = "guest";
+        long hash = 0xcbf29ce484222325L;
+        String seed = "btwin_imei_" + userId + "_" + pkg + "_" + slot;
+        for (byte b : seed.getBytes()) {
+            hash ^= (b & 0xff);
+            hash *= 0x100000001b3L;
+        }
+        long pos = Math.abs(hash % 1000000000000L); // 12 digits
+        String base14 = String.format("35%012d", pos);
+        int sum = 0;
+        for (int i = 0; i < 14; i++) {
+            int digit = base14.charAt(i) - '0';
+            if (i % 2 == 1) {
+                digit *= 2;
+                if (digit > 9) digit -= 9;
+            }
+            sum += digit;
+        }
+        int checkDigit = (10 - (sum % 10)) % 10;
+        return base14 + checkDigit;
     }
 }

@@ -205,9 +205,25 @@ public final class GuestFingerprint {
     }
 
     public static String setting(String key, String operation) {
+        if (key == null) return null;
+        if ("android_id".equals(key)) {
+            GuestFingerprint fp = get();
+            if (fp != null && fp.active && !TextUtils.isEmpty(fp.androidId)) {
+                return fp.androidId;
+            }
+            int userId = top.niunaijun.blackbox.app.BActivityThread.getUserId();
+            String pkg = top.niunaijun.blackbox.app.BActivityThread.getAppPackageName();
+            if (pkg == null) pkg = "guest";
+            long hash = 0xcbf29ce484222325L;
+            String seed = "btwin_aid_" + userId + "_" + pkg;
+            for (byte b : seed.getBytes()) {
+                hash ^= (b & 0xff);
+                hash *= 0x100000001b3L;
+            }
+            return String.format("%016x", hash);
+        }
         GuestFingerprint fp = get();
-        if (!fp.active || key == null) return null;
-        if ("android_id".equals(key)) return fp.androidId;
+        if (!fp.active) return null;
         if ("serial".equals(key) || "serialno".equals(key) || "device_serial".equals(key)) {
             if (operation == null || operation.contains("global") || operation.contains("secure")) return fp.serial;
         }

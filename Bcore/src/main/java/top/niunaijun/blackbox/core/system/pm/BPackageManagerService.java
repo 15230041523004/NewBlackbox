@@ -580,6 +580,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         if (ps == null)
             return;
         int i = BPackageInstallerService.get().clearPackage(ps, userId);
+        onPackageCleared(packageName, userId);
     }
 
     @Override
@@ -790,6 +791,13 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             packageMonitor.onPackageInstalled(packageName, userId);
         }
         Slog.d(TAG, "onPackageInstalled: " + packageName + ", userId: " + userId);
+    }
+
+    void onPackageCleared(String packageName, int userId) {
+        for (PackageMonitor packageMonitor : mPackageMonitors) {
+            packageMonitor.onPackageCleared(packageName, userId);
+        }
+        Slog.d(TAG, "onPackageCleared: " + packageName + ", userId: " + userId);
     }
 
     public BPackageSettings getBPackageSetting(String packageName) {

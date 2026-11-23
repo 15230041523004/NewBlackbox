@@ -67,7 +67,7 @@ public class IWifiManagerProxy extends BinderInvocationStub {
             }
             GuestFingerprint fp = GuestFingerprint.get();
             String mac = fp.active && fp.mac.length() > 0 ? fp.mac : "ac:62:5a:82:65:c4";
-            String ssid = fp.active ? "AndroidAP" : "BlackBox_Wifi";
+            String ssid = fp.active ? "AndroidAP" : "Home_Wi-Fi_5G";
             BRWifiInfo.get(wifiInfo)._set_mMacAddress(mac);
             GuestWifiScan.Ap ap = wifiSpoof ? GuestWifiScan.strongest(pkg) : null;
             if (ap != null) {

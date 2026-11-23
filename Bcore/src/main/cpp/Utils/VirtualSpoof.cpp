@@ -83,21 +83,30 @@ static const SpoofedProp* virtual_property(const prop_info* info) {
         if (!prop.key) break;
         if (info == reinterpret_cast<const prop_info*>(&prop)) return &prop;
     }
+    for (int i = 0; spoofed_props[i].key; ++i) {
+        if (info == reinterpret_cast<const prop_info*>(&spoofed_props[i])) return &spoofed_props[i];
+    }
     return nullptr;
 }
 
 static const prop_info* my_system_property_find(const char* name) {
     const prop_info* original = orig_system_property_find(name);
-    if (original || !hide_guest_adb.load(std::memory_order_acquire)) return original;
-    for (const auto& prop : debug_props) {
-        if (!prop.key) break;
-        if (strcmp(name, prop.key) == 0) return reinterpret_cast<const prop_info*>(&prop);
+    if (original) return original;
+    if (hide_guest_adb.load(std::memory_order_acquire)) {
+        for (const auto& prop : debug_props) {
+            if (!prop.key) break;
+            if (strcmp(name, prop.key) == 0) return reinterpret_cast<const prop_info*>(&prop);
+        }
+    }
+    for (int i = 0; spoofed_props[i].key; ++i) {
+        if (strcmp(name, spoofed_props[i].key) == 0) return reinterpret_cast<const prop_info*>(&spoofed_props[i]);
     }
     return nullptr;
 }
 
 static const char* virtual_value(const SpoofedProp* prop) {
-    return hide_guest_adb.load(std::memory_order_acquire) ? prop->value : "";
+    if (!prop) return "";
+    return prop->value ? prop->value : "";
 }
 
 
@@ -123,7 +132,7 @@ static int my_system_property_read(const prop_info* info, char* name, char* valu
     char local_name[256] = {};
     char* property_name = name ? name : local_name;
     int length = orig_system_property_read(info, property_name, value);
-    if (const char* replacement = override_property(property_name, false)) {
+    if (const char* replacement = override_property(property_name, true)) {
         strcpy(value, replacement);
         return strlen(value);
     }
@@ -134,7 +143,7 @@ struct CallbackContext { PropertyCallback callback; void* cookie; };
 
 static void substitute_callback(void* cookie, const char* name, const char* value, uint32_t serial) {
     auto* context = static_cast<CallbackContext*>(cookie);
-    if (const char* replacement = override_property(name, false)) {
+    if (const char* replacement = override_property(name, true)) {
         value = replacement;
         serial = (serial & 0x00ffffffU) | (static_cast<uint32_t>(strlen(value)) << 24U);
     }
