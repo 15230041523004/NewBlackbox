@@ -7,6 +7,9 @@
 #include "VirtualSpoof.h"
 #include <atomic>
 #include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <mutex>
 
 
 #define LOG_TAG "VirtualSpoof"
@@ -39,9 +42,21 @@ SpoofedProp spoofed_props[] = {
 
 
 static std::atomic<bool> hide_guest_adb{false};
+static std::unordered_map<std::string, std::string> dynamic_props;
+static std::mutex props_mutex;
 
 void set_guest_adb_hidden(bool enabled) {
     hide_guest_adb.store(enabled, std::memory_order_release);
+}
+
+void set_spoofed_property(const char* key, const char* value) {
+    if (!key) return;
+    std::lock_guard<std::mutex> lock(props_mutex);
+    if (value && value[0] != '\0') {
+        dynamic_props[key] = value;
+    } else {
+        dynamic_props.erase(key);
+    }
 }
 
 static const SpoofedProp debug_props[] = {
@@ -62,6 +77,13 @@ static const char* override_property(const char* name, bool include_legacy_devic
         }
     }
     if (!include_legacy_device_spoof) return nullptr;
+    {
+        std::lock_guard<std::mutex> lock(props_mutex);
+        auto it = dynamic_props.find(name);
+        if (it != dynamic_props.end()) {
+            return it->second.c_str();
+        }
+    }
     for (int i = 0; spoofed_props[i].key; ++i) {
         if (strcmp(name, spoofed_props[i].key) == 0) return spoofed_props[i].value;
     }

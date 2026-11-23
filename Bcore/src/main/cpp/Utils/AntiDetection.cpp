@@ -152,15 +152,22 @@ static DIR* (*orig_opendir)(const char *name) = nullptr;
 
 
 
-static bool is_safe_path(const char* path) {
-    if (!path) return false;
+static inline bool is_fast_safe_path(const char* path) {
+    if (!path) return true;
+    if (strncmp(path, "/apex/", 6) == 0) return true;
+    if (strncmp(path, "/system/framework/", 18) == 0) return true;
+    if (strncmp(path, "/system/lib64/", 14) == 0) return true;
+    if (strncmp(path, "/system/lib/", 12) == 0) return true;
+    if (strncmp(path, "/system/fonts/", 14) == 0) return true;
+    if (strncmp(path, "/system/usr/", 12) == 0) return true;
+    if (strncmp(path, "/data/app/", 10) == 0) return true;
     if (strstr(path, "/proc/net/")) return true;
     if (strstr(path, "/dev/socket/")) return true;
     return false;
 }
 
 static int my_access(const char *pathname, int mode) {
-    if (pathname && !is_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
+    if (pathname && !is_fast_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
         errno = ENOENT;
         return -1;
     }
@@ -168,7 +175,7 @@ static int my_access(const char *pathname, int mode) {
 }
 
 static int my_stat(const char *pathname, struct stat *buf) {
-    if (pathname && !is_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
+    if (pathname && !is_fast_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
         errno = ENOENT;
         return -1;
     }
@@ -176,7 +183,7 @@ static int my_stat(const char *pathname, struct stat *buf) {
 }
 
 static int my_lstat(const char *pathname, struct stat *buf) {
-    if (pathname && !is_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
+    if (pathname && !is_fast_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
         errno = ENOENT;
         return -1;
     }
@@ -184,7 +191,7 @@ static int my_lstat(const char *pathname, struct stat *buf) {
 }
 
 static FILE* my_fopen(const char *pathname, const char *mode) {
-    if (pathname && !is_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
+    if (pathname && !is_fast_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
         errno = ENOENT;
         return nullptr;
     }
@@ -192,7 +199,7 @@ static FILE* my_fopen(const char *pathname, const char *mode) {
 }
 
 static int my_open(const char *pathname, int flags, ...) {
-    if (pathname && !is_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
+    if (pathname && !is_fast_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
         errno = ENOENT;
         return -1;
     }
@@ -211,7 +218,7 @@ static int my_open(const char *pathname, int flags, ...) {
 }
 
 static ssize_t my_readlink(const char *pathname, char *buf, size_t bufsiz) {
-    if (pathname && !is_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
+    if (pathname && !is_fast_safe_path(pathname) && (is_blocked_file(pathname) || is_blocked_package(pathname))) {
         errno = ENOENT;
         return -1;
     }
@@ -219,7 +226,7 @@ static ssize_t my_readlink(const char *pathname, char *buf, size_t bufsiz) {
 }
 
 static DIR* my_opendir(const char *name) {
-    if (name && !is_safe_path(name) && (is_blocked_file(name) || is_blocked_package(name))) {
+    if (name && !is_fast_safe_path(name) && (is_blocked_file(name) || is_blocked_package(name))) {
         errno = ENOENT;
         return nullptr;
     }

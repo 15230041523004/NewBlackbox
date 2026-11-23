@@ -141,7 +141,17 @@ void setHideAdb(JNIEnv*, jclass, jboolean enabled) {
     set_guest_adb_hidden(enabled == JNI_TRUE);
 }
 
+void updateSpoofedProperty(JNIEnv *env, jclass, jstring key, jstring value) {
+    if (!key) return;
+    const char *k = env->GetStringUTFChars(key, nullptr);
+    const char *v = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+    set_spoofed_property(k, v);
+    env->ReleaseStringUTFChars(key, k);
+    if (v) env->ReleaseStringUTFChars(value, v);
+}
+
 static JNINativeMethod gMethods[] = {
+        {"updateSpoofedProperty", "(Ljava/lang/String;Ljava/lang/String;)V", (void *) updateSpoofedProperty},
         {"setHideAdb", "(Z)V",                                    (void *) setHideAdb},
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},

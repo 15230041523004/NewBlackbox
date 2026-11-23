@@ -4,15 +4,17 @@ import android.content.ComponentName;
 import android.os.Build;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
 public class AppSystemEnv {
-    private static final List<String> sSystemPackages = new ArrayList<>();
-    private static final List<String> sSuPackages = new ArrayList<>();
+    private static final Set<String> sSystemPackages = new HashSet<>();
+    private static final Set<String> sSuPackages = new HashSet<>();
 
     private static final List<String> sPreInstallPackages = new ArrayList<>();
 
@@ -56,6 +58,7 @@ public class AppSystemEnv {
     }
 
     public static boolean isOpenPackage(String packageName) {
+        if (packageName == null) return false;
         return sSystemPackages.contains(packageName);
     }
 
@@ -64,6 +67,7 @@ public class AppSystemEnv {
     }
 
     public static boolean isBlackPackage(String packageName) {
+        if (packageName == null) return false;
         if (BlackBoxCore.get().isHideRoot() && sSuPackages.contains(packageName)) {
             return true;
         }

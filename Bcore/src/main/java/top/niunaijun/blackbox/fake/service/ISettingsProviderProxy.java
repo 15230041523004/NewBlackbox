@@ -54,6 +54,13 @@ public class ISettingsProviderProxy extends ClassInvocationStub {
                             Slog.d(TAG, "Intercepting debug setting query: " + key + ", returning 0");
                             return "0";
                         }
+                        if (key.equals("bluetooth_name") || key.equals("device_name")) {
+                            top.niunaijun.blackbox.utils.GuestFingerprint fp = top.niunaijun.blackbox.utils.GuestFingerprint.get();
+                            if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.model)) {
+                                return fp.model;
+                            }
+                            return "Android";
+                        }
                     }
                 }
                 
@@ -88,6 +95,13 @@ public class ISettingsProviderProxy extends ClassInvocationStub {
                         if (key.equals("adb_enabled") || key.equals("adb_wifi_enabled") || key.equals("development_settings_enabled")) {
                             Slog.d(TAG, "Intercepting debug setting query: " + key + ", returning 0");
                             return "0";
+                        }
+                        if (key.equals("bluetooth_name") || key.equals("device_name")) {
+                            top.niunaijun.blackbox.utils.GuestFingerprint fp = top.niunaijun.blackbox.utils.GuestFingerprint.get();
+                            if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.model)) {
+                                return fp.model;
+                            }
+                            return "Android";
                         }
                     }
                 }

@@ -2,11 +2,51 @@ package top.niunaijun.blackbox.utils;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 
 public class MethodParameterUtils {
+
+    private static final Map<String, Boolean> sInstalledCache = new ConcurrentHashMap<>();
+
+    public static void invalidatePackageCache() {
+        sInstalledCache.clear();
+    }
+
+    public static boolean isAppPkg(String value) {
+        if (value == null || value.length() < 3 || value.length() > 128) {
+            return false;
+        }
+        int dotIndex = value.indexOf('.');
+        if (dotIndex <= 0 || dotIndex == value.length() - 1) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '/' || c == ':' || c == ' ' || c == '?' || c == '&' || c == '=' || c == '\\' || c == '%' || c == ';') {
+                return false;
+            }
+        }
+        String currentApp = BActivityThread.getAppPackageName();
+        if (currentApp != null && currentApp.equals(value)) {
+            return true;
+        }
+        if (BlackBoxCore.getHostPkg().equals(value)) {
+            return false;
+        }
+        int userId = BlackBoxCore.getUserId();
+        String cacheKey = userId + ":" + value;
+        Boolean cached = sInstalledCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        boolean installed = BlackBoxCore.get().isInstalled(value, userId);
+        sInstalledCache.put(cacheKey, installed);
+        return installed;
+    }
 
     public static <T> T getFirstParam(Object[] args, Class<T> tClass) {
         if (args == null) {
@@ -26,7 +66,7 @@ public class MethodParameterUtils {
         for (int i = 0; i < args.length; i++) {
             if (args[i] instanceof String) {
                 String value = (String) args[i];
-                if (BlackBoxCore.get().isInstalled(value, BlackBoxCore.getUserId())) {
+                if (isAppPkg(value)) {
                     args[i] = BlackBoxCore.getHostPkg();
                     return value;
                 }
@@ -44,7 +84,7 @@ public class MethodParameterUtils {
                 continue;
             if (args[i] instanceof String) {
                 String value = (String) args[i];
-                if (BlackBoxCore.get().isInstalled(value, BlackBoxCore.getUserId())) {
+                if (isAppPkg(value)) {
                     args[i] = BlackBoxCore.getHostPkg();
                 }
             }
@@ -78,7 +118,7 @@ public class MethodParameterUtils {
         int index = ArrayUtils.indexOfLast(args, String.class);
         if (index != -1) {
             String pkg = (String) args[index];
-            if (BlackBoxCore.get().isInstalled(pkg, BlackBoxCore.getUserId())) {
+            if (isAppPkg(pkg)) {
                 args[index] = BlackBoxCore.getHostPkg();
             }
             return pkg;
@@ -90,7 +130,7 @@ public class MethodParameterUtils {
         int index = ArrayUtils.indexOf(args, String.class, sequence);
         if (index != -1) {
             String pkg = (String) args[index];
-            if (BlackBoxCore.get().isInstalled(pkg, BlackBoxCore.getUserId())) {
+            if (isAppPkg(pkg)) {
                 args[index] = BlackBoxCore.getHostPkg();
             }
             return pkg;
@@ -132,7 +172,6 @@ public class MethodParameterUtils {
         classes.toArray(result);
         return result;
     }
-
 
     public static void getAllInterfaces(Class clazz, HashSet<Class<?>> interfaceCollection) {
         Class<?>[] classes = clazz.getInterfaces();

@@ -89,6 +89,21 @@ public final class FingerprintApplier {
             set(Build.VERSION.class, "SDK_INT", fp.sdk);
             set(Build.VERSION.class, "SDK", Integer.toString(fp.sdk));
         }
+        try {
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.product.model", fp.model);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.product.brand", fp.brand);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.product.manufacturer", fp.manufacturer);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.product.device", fp.device);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.build.fingerprint", fp.fingerprint);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.serialno", fp.serial);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.build.version.release", fp.release);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.build.version.security_patch", fp.patch);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.product.board", fp.board);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.hardware", fp.hardware);
+            top.niunaijun.blackbox.core.NativeCore.updateSpoofedProperty("ro.boot.hardware", fp.hardware);
+        } catch (Throwable t) {
+            Slog.w(TAG, "updateSpoofedProperty error: " + t.getMessage());
+        }
     }
 
     private static void set(Class<?> type, String name, Object value) {
@@ -171,14 +186,26 @@ public final class FingerprintApplier {
 
     static String secureValue(String name) {
         GuestFingerprint fp = GuestFingerprint.get();
-        if (!fp.active || !"android_id".equals(name)) return null;
-        return fp.androidId;
+        if ("android_id".equals(name)) {
+            if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.androidId)) return fp.androidId;
+            return AndroidIdProxy.getIsolatedAndroidId();
+        }
+        if ("bluetooth_name".equals(name) || "device_name".equals(name)) {
+            if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.model)) return fp.model;
+            return "Android";
+        }
+        return null;
     }
 
     static String globalValue(String name) {
         GuestFingerprint fp = GuestFingerprint.get();
-        if (!fp.active) return null;
-        if ("serial".equals(name) || "serialno".equals(name) || "device_serial".equals(name)) return fp.serial;
+        if ("device_name".equals(name)) {
+            if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.model)) return fp.model;
+            return "Android";
+        }
+        if (fp != null && fp.active) {
+            if ("serial".equals(name) || "serialno".equals(name) || "device_serial".equals(name)) return fp.serial;
+        }
         return null;
     }
 

@@ -29,6 +29,7 @@ public class NativeCore {
 
     public static native void init(int apiLevel);
     public static native void setHideAdb(boolean enabled);
+    public static native void updateSpoofedProperty(String key, String value);
 
     public static native void enableIO();
 
@@ -211,3 +212,4 @@ public class NativeCore {
         return dexHeader;
     }
 }
+

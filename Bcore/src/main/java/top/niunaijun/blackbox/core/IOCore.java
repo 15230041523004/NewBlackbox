@@ -64,6 +64,13 @@ public class IOCore {
         if (path.contains("/blackbox/")) {
             return path;
         }
+        // Fast-path: only paths that could match redirect rules need TrieTree search
+        if (!path.startsWith("/data/") && !path.startsWith("/storage/") &&
+            !path.startsWith("/sdcard/") && !path.startsWith("/proc/") &&
+            !path.startsWith("/system/app/") && !path.startsWith("/sbin/") &&
+            !path.startsWith("/system/bin/") && !path.startsWith("/system/xbin/")) {
+            return path;
+        }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search) && (path.length() == search.length()
                 || path.charAt(search.length()) == '/'))

@@ -10,7 +10,6 @@ import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 import top.niunaijun.blackbox.utils.GuestFingerprint;
-import top.niunaijun.blackbox.utils.Md5Utils;
 
 
 public class IDeviceIdentifiersPolicyProxy extends BinderInvocationStub {
@@ -39,8 +38,17 @@ public class IDeviceIdentifiersPolicyProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             GuestFingerprint fp = GuestFingerprint.get();
-            if (fp.active && fp.serial.length() > 0) return fp.serial;
-            return Md5Utils.md5(BlackBoxCore.getHostPkg());
+            if (fp != null && fp.active && fp.serial != null && fp.serial.length() > 0) return fp.serial;
+            int userId = top.niunaijun.blackbox.app.BActivityThread.getUserId();
+            String pkg = top.niunaijun.blackbox.app.BActivityThread.getAppPackageName();
+            if (pkg == null) pkg = "guest";
+            long hash = 0xcbf29ce484222325L;
+            String seed = "btwin_serial_" + userId + "_" + pkg;
+            for (byte b : seed.getBytes()) {
+                hash ^= (b & 0xff);
+                hash *= 0x100000001b3L;
+            }
+            return String.format("%012X", Math.abs(hash) % 0xFFFFFFFFFFFFL);
         }
     }
 }

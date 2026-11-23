@@ -189,8 +189,7 @@ public final class GuestFingerprint {
     }
 
     public static Object interceptSettingsCall(Object[] args) {
-        GuestFingerprint fp = get();
-        if (!fp.active || args == null) return null;
+        if (args == null) return null;
         for (int i = 0; i + 1 < args.length; i++) {
             if (!(args[i] instanceof String) || !(args[i + 1] instanceof String)) continue;
             String operation = (String) args[i];
@@ -222,12 +221,39 @@ public final class GuestFingerprint {
             }
             return String.format("%016x", hash);
         }
+        if ("bluetooth_name".equals(key) || "device_name".equals(key)) {
+            GuestFingerprint fp = get();
+            if (fp != null && fp.active && !TextUtils.isEmpty(fp.model)) {
+                return fp.model;
+            }
+            return "Android";
+        }
         GuestFingerprint fp = get();
         if (!fp.active) return null;
         if ("serial".equals(key) || "serialno".equals(key) || "device_serial".equals(key)) {
             if (operation == null || operation.contains("global") || operation.contains("secure")) return fp.serial;
         }
         return null;
+    }
+
+    public static byte[] getIsolatedDrmId(String packageName, int userId) {
+        GuestFingerprint fp = get();
+        if (fp != null && fp.active && !TextUtils.isEmpty(fp.androidId)) {
+            try {
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                return md.digest(("btwin_drm_" + fp.androidId).getBytes("UTF-8"));
+            } catch (Throwable ignored) {
+            }
+        }
+        if (packageName == null) packageName = "guest";
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            return md.digest(("btwin_drm_" + userId + "_" + packageName).getBytes("UTF-8"));
+        } catch (Throwable t) {
+            byte[] fallback = new byte[32];
+            fallback[0] = (byte) userId;
+            return fallback;
+        }
     }
 
     private static GuestFingerprint parse(File file) {
