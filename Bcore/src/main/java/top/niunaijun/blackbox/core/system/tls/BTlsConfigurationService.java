@@ -129,11 +129,16 @@ public final class BTlsConfigurationService extends IConfigurationPublisher.Stub
     public ConfigResult getCurrent(AppScope scope) {
         int pid = Binder.getCallingPid();
         BProcessManagerService.NetworkCaller guest = BProcessManagerService.get().resolveNetworkCaller(pid);
+        boolean mainCaller = false;
         if (guest == null) {
             TlsServiceSecurity.enforceMainCaller();
-        } else if (guest.userId != scope.getProfileId() || !guest.packageName.equals(scope.getPackageName())) {
-            throw new SecurityException("Guest requested another TLS scope");
+            mainCaller = true;
         }
+        TlsConfigReadPolicy.authorize(
+                guest,
+                scope != null ? scope.getProfileId() : -1,
+                scope != null ? scope.getPackageName() : null,
+                mainCaller);
         ConfigPublication publication = publications.get(scope);
         return new ConfigResult(publication == null ? InterceptionFailureReason.INVALID_ARGUMENT : InterceptionFailureReason.NONE, publication);
     }
@@ -218,11 +223,18 @@ public final class BTlsConfigurationService extends IConfigurationPublisher.Stub
     public byte[] getTrustAnchor(AppScope scope, long desiredRevision, CaGeneration caGeneration) {
         int pid = Binder.getCallingPid();
         BProcessManagerService.NetworkCaller guest = BProcessManagerService.get().resolveNetworkCaller(pid);
+        boolean mainCaller = false;
         if (guest == null) {
             TlsServiceSecurity.enforceMainCaller();
-        } else if (guest.userId != scope.getProfileId() || !guest.packageName.equals(scope.getPackageName()) ||
-                !BTlsRouteRegistryService.get().hasCurrentGuestConfiguration(
-                        pid, scope, desiredRevision, caGeneration)) {
+            mainCaller = true;
+        }
+        TlsConfigReadPolicy.authorize(
+                guest,
+                scope != null ? scope.getProfileId() : -1,
+                scope != null ? scope.getPackageName() : null,
+                mainCaller);
+        if (guest != null && !BTlsRouteRegistryService.get().hasCurrentGuestConfiguration(
+                pid, scope, desiredRevision, caGeneration)) {
             throw new SecurityException("Guest requested an unbound TLS trust anchor");
         }
         ConfigPublication current = publications.get(scope);

@@ -35,7 +35,7 @@ public final class TlsServiceSecurity {
      * Resolve the kernel-reported process name through ActivityManager in that case. The
      * caller UID check remains mandatory, and the system-reported name must still be exact MAIN.
      */
-    private static String readProcessName(int pid) {
+    public static String readProcessName(int pid) {
         String cmdline = readCmdline(pid);
         if (!cmdline.isEmpty()) return cmdline;
         try {
@@ -63,21 +63,32 @@ public final class TlsServiceSecurity {
     }
 
     public static long readStartTicks(int pid) {
+        if (pid <= 0) return -1;
         try {
             String stat = new String(readBounded(new File("/proc/" + pid + "/stat"), 8192),
                     StandardCharsets.UTF_8);
             int close = stat.lastIndexOf(')');
-            if (close < 0 || close + 2 >= stat.length()) return -1;
-            String[] fields = stat.substring(close + 2).trim().split("\\s+");
-            if (fields.length <= 19) return -1;
-            long ticks = Long.parseLong(fields[19]);
-            return ticks > 0 ? ticks : -1;
+            if (close >= 0 && close + 2 < stat.length()) {
+                String[] fields = stat.substring(close + 2).trim().split("\\s+");
+                if (fields.length > 19) {
+                    long ticks = Long.parseLong(fields[19]);
+                    if (ticks > 0) return ticks;
+                }
+            }
         } catch (Throwable ignored) {
-            return -1;
         }
+        try {
+            top.niunaijun.blackbox.core.system.ProcessRecord record =
+                    top.niunaijun.blackbox.core.system.BProcessManagerService.get().findProcessByPid(pid);
+            if (record != null && record.startTicks > 0) {
+                return record.startTicks;
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
     }
 
-    private static String readCmdline(int pid) {
+    public static String readCmdline(int pid) {
         try {
             byte[] bytes = readBounded(new File("/proc/" + pid + "/cmdline"), 4096);
             int length = 0;

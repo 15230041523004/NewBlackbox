@@ -24,6 +24,18 @@ public class ProxyContentProvider extends ContentProvider {
     @Nullable
     @Override
     public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
+        if ("_Black_|_process_identity_".equals(method)) {
+            AppConfig config = BActivityThread.getAppConfig();
+            if (config == null || config.packageName == null || config.processName == null) {
+                return null;
+            }
+            Bundle bundle = new Bundle();
+            bundle.putString("packageName", config.packageName);
+            bundle.putString("processName", config.processName);
+            bundle.putInt("userId", config.userId);
+            bundle.putInt("bpid", config.bpid);
+            return bundle;
+        }
         if (method.equals("_Black_|_init_process_")) {
             assert extras != null;
             extras.setClassLoader(AppConfig.class.getClassLoader());
@@ -31,6 +43,13 @@ public class ProxyContentProvider extends ContentProvider {
             BlackBoxCore.currentActivityThread().initProcess(appConfig);
 
             Bundle bundle = new Bundle();
+            int myPid = android.os.Process.myPid();
+            bundle.putInt("_Black_|_pid_", myPid);
+            long ticks = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readStartTicks(myPid);
+            if (ticks <= 0) {
+                ticks = android.os.SystemClock.elapsedRealtime();
+            }
+            bundle.putLong("_Black_|_start_ticks_", ticks);
             BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());
             return bundle;
         }

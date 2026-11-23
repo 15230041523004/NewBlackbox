@@ -52,6 +52,8 @@ public class BLocation implements Parcelable {
     public BLocation(double latitude, double mLongitude) {
         this.mLatitude = latitude;
         this.mLongitude = mLongitude;
+        this.mAltitude = 150.0;
+        this.mAccuracy = 3.0f;
     }
 
     public BLocation(Parcel in) {
@@ -92,19 +94,41 @@ public class BLocation implements Parcelable {
     }
 
     public Location convert2SystemLocation() {
-        Location location = new Location(LocationManager.GPS_PROVIDER);
+        return convert2SystemLocation(LocationManager.GPS_PROVIDER);
+    }
+
+    public Location convert2SystemLocation(String provider) {
+        Location location = new Location(provider != null ? provider : LocationManager.GPS_PROVIDER);
         location.setLatitude(mLatitude);
         location.setLongitude(mLongitude);
+        location.setAltitude(mAltitude > 0.0 ? mAltitude : 150.0);
         location.setSpeed(mSpeed);
         location.setBearing(mBearing);
-        location.setAccuracy(40f);
+        location.setAccuracy(mAccuracy > 0.0f ? mAccuracy : 3.0f);
         location.setTime(System.currentTimeMillis());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             location.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                location.setSpeedAccuracyMetersPerSecond(0.1f);
+                location.setBearingAccuracyDegrees(0.1f);
+                location.setVerticalAccuracyMeters(1.0f);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            java.lang.reflect.Method setMock = Location.class.getMethod("setMock", boolean.class);
+            setMock.invoke(location, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            java.lang.reflect.Method setIsFromMock = Location.class.getMethod("setIsFromMockProvider", boolean.class);
+            setIsFromMock.invoke(location, false);
+        } catch (Throwable ignored) {
+        }
         Bundle extraBundle = new Bundle();
-        
-        int satelliteCount = 10;
+        int satelliteCount = 12;
         extraBundle.putInt("satellites", satelliteCount);
         extraBundle.putInt("satellitesvalue", satelliteCount);
         location.setExtras(extraBundle);

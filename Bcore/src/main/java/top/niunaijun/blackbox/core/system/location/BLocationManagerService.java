@@ -233,25 +233,30 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
     private void addTask(IBinder locationListener) {
         mThreadPool.execute(() -> {
             BLocation lastLocation = null;
-            long l = System.currentTimeMillis();
+            long l = 0;
             while (locationListener.pingBinder()) {
-                IInterface iInterface = BRILocationListenerStub.get().asInterface(locationListener);
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException ignored) {
+                }
                 LocationRecord locationRecord = mLocationListeners.get(locationListener);
                 if (locationRecord == null)
-                    continue;
+                    break;
                 BLocation location = getLocation(locationRecord.userId, locationRecord.packageName);
                 if (location == null)
                     continue;
-                if (location.equals(lastLocation) && (System.currentTimeMillis() - l) < 3000) {
-                    try {
-                        Thread.sleep(1000);
-                    } catch (InterruptedException ignored) {
-                    }
+                if (location.equals(lastLocation) && (System.currentTimeMillis() - l) < 2000) {
                     continue;
                 }
                 lastLocation = location;
                 l = System.currentTimeMillis();
-                BlackBoxCore.get().getHandler().post(() -> BRILocationListener.get(iInterface).onLocationChanged(location.convert2SystemLocation()));
+                android.location.Location sysLoc = location.convert2SystemLocation();
+                BlackBoxCore.get().getHandler().post(() -> {
+                    try {
+                        top.niunaijun.blackbox.fake.service.ILocationManagerProxy.notifyListener(locationListener, sysLoc);
+                    } catch (Throwable ignored) {
+                    }
+                });
             }
         });
     }

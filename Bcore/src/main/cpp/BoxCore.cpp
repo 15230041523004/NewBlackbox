@@ -18,6 +18,7 @@
 #include "hidden_api.h"
 #include "Utils/VirtualSpoof.h"
 #include "Utils/SpoofAudioHook.h"
+#include "Hook/ReflectMethodGuard.h"
 
 struct {
     JavaVM *vm;
@@ -102,6 +103,7 @@ void init(JNIEnv *env, jobject clazz, jint api_level) {
                                                 "()[J");
 
     JniHook::InitJniHook(env, api_level);
+    ReflectMethodGuard::install(env, api_level);
 }
 
 void addIORule(JNIEnv *env, jclass clazz, jstring target_path,

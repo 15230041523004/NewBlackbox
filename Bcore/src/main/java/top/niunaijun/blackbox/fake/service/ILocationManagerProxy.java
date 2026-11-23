@@ -15,8 +15,10 @@ import black.android.location.provider.BRProviderProperties;
 import black.android.location.provider.ProviderProperties;
 import black.android.os.BRServiceManager;
 import android.location.Location;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.Parcel;
 import android.os.SystemClock;
 import java.util.Collections;
 import java.util.List;
@@ -86,18 +88,18 @@ public class ILocationManagerProxy extends BinderInvocationStub {
 
     /** Client package from the request, before it is rewritten to the host package. */
     private static String clientPackage(Object[] args) {
+        String process = BActivityThread.getAppPackageName();
+        if (process != null && !process.isEmpty()) {
+            return process;
+        }
         if (args != null) {
             for (Object arg : args) {
                 if (arg == null || !arg.getClass().getName().contains("AttributionSource")) continue;
                 String name = attributionPackage(arg);
-                if (isGuestPackage(name)) return name;
-            }
-            for (Object arg : args) {
-                if (arg instanceof String && isGuestPackage((String) arg)) return (String) arg;
+                if (name != null) return name;
             }
         }
-        String process = BActivityThread.getAppPackageName();
-        return isGuestPackage(process) ? process : null;
+        return null;
     }
 
     private static String attributionPackage(Object attributionSource) {
@@ -120,22 +122,32 @@ public class ILocationManagerProxy extends BinderInvocationStub {
         String pkg = clientPackage(args);
         if (pkg == null) return NO_SPOOF;
         int userId = BActivityThread.getUserId();
-        if (BLocationManager.get().getPattern(userId, pkg) == BLocationManager.CLOSE_MODE) return NO_SPOOF;
+        int pattern = BLocationManager.get().getPattern(userId, pkg);
+        if (pattern == BLocationManager.CLOSE_MODE) {
+            Log.d(TAG, "spoofedLocationResult: CLOSE_MODE for " + pkg);
+            return NO_SPOOF;
+        }
         BLocation loc = BLocationManager.get().getLocation(userId, pkg);
-        if (loc == null || loc.isEmpty()) return NO_SPOOF;
+        if (loc == null || loc.isEmpty()) {
+            Log.d(TAG, "spoofedLocationResult: loc is empty for " + pkg);
+            return NO_SPOOF;
+        }
         String name = method.getName();
-        if (name.startsWith("request") || name.startsWith("register") || "getCurrentLocation".equals(name)) {
+        Log.d(TAG, "spoofedLocationResult: method=" + name + " pkg=" + pkg + " loc=" + loc.getLatitude() + "," + loc.getLongitude());
+        if ("getCurrentLocation".equals(name)) {
+            IBinder listener = listenerBinder(args);
+            if (listener != null) {
+                Location fix = loc.convert2SystemLocation();
+                notifyListener(listener, fix);
+            }
+            return null;
+        }
+        if (name.startsWith("request") || name.startsWith("register")) {
             IBinder listener = listenerBinder(args);
             if (listener != null) {
                 BLocationManager.get().requestLocationUpdates(listener, pkg);
-            }
-            if (args != null) {
                 Location fix = loc.convert2SystemLocation();
-                for (Object arg : args) {
-                    if (arg != null && !(arg instanceof String) && !(arg instanceof Number) && !(arg instanceof Boolean)) {
-                        notifyListener(arg, fix);
-                    }
-                }
+                notifyListener(listener, fix);
             }
             Class<?> type = method.getReturnType();
             if (type == boolean.class || type == Boolean.class) return Boolean.TRUE;
@@ -151,11 +163,31 @@ public class ILocationManagerProxy extends BinderInvocationStub {
 
     private static IBinder listenerBinder(Object[] args) {
         if (args == null) return null;
+        IBinder fallback = null;
         for (Object arg : args) {
-            if (arg instanceof IBinder) return (IBinder) arg;
-            if (arg instanceof IInterface) return ((IInterface) arg).asBinder();
+            IBinder b = null;
+            if (arg instanceof IBinder) {
+                b = (IBinder) arg;
+            } else if (arg instanceof IInterface) {
+                b = ((IInterface) arg).asBinder();
+            }
+            if (b != null) {
+                try {
+                    String desc = b.getInterfaceDescriptor();
+                    if ("android.location.ILocationListener".equals(desc) || "android.location.ILocationCallback".equals(desc)) {
+                        return b;
+                    }
+                    if (desc != null && desc.contains("CancellationSignal")) {
+                        continue;
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (fallback == null) {
+                    fallback = b;
+                }
+            }
         }
-        return null;
+        return fallback;
     }
 
     @ProxyMethod("registerGnssStatusCallback")
@@ -212,17 +244,26 @@ public class ILocationManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             if (BLocationManager.isFakeLocationEnable()) {
                 BLocation loc = BLocationManager.get().getLocation(BActivityThread.getUserId(), BActivityThread.getAppPackageName());
-                if (loc != null) return loc.convert2SystemLocation();
+                if (loc != null) {
+                    IBinder binder = listenerBinder(args);
+                    if (binder != null) {
+                        notifyListener(binder, loc.convert2SystemLocation());
+                    }
+                    return null;
+                }
             }
             top.niunaijun.blackbox.utils.AttributionSourceUtils.fixAttributionSourceInArgs(args);
             MethodParameterUtils.replaceFirstAppPkg(args);
             try {
-                Object loc = method.invoke(who, args);
-                if (loc != null) return loc;
+                return method.invoke(who, args);
             } catch (Throwable t) {
                 Log.d(TAG, "getCurrentLocation fallback: " + t.getMessage());
             }
-            return createSafeFallbackLocation();
+            IBinder binder = listenerBinder(args);
+            if (binder != null) {
+                notifyListener(binder, createSafeFallbackLocation());
+            }
+            return null;
         }
     }
 
@@ -230,6 +271,14 @@ public class ILocationManagerProxy extends BinderInvocationStub {
     public static class RegisterLocationListener extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (BLocationManager.isFakeLocationEnable()) {
+                IBinder listener = listenerBinder(args);
+                if (listener != null) {
+                    BLocationManager.get().requestLocationUpdates(listener);
+                    notifyListener(listener, createSafeFallbackLocation());
+                }
+                return null;
+            }
             top.niunaijun.blackbox.utils.AttributionSourceUtils.fixAttributionSourceInArgs(args);
             MethodParameterUtils.replaceFirstAppPkg(args);
             scheduleFallbackLocationCallback(args);
@@ -247,11 +296,12 @@ public class ILocationManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             if (BLocationManager.isFakeLocationEnable()) {
-                if (args[1] instanceof IInterface) {
-                    IInterface listener = (IInterface) args[1];
-                    BLocationManager.get().requestLocationUpdates(listener.asBinder());
-                    return 0;
+                IBinder listener = listenerBinder(args);
+                if (listener != null) {
+                    BLocationManager.get().requestLocationUpdates(listener);
+                    notifyListener(listener, createSafeFallbackLocation());
                 }
+                return 0;
             }
             top.niunaijun.blackbox.utils.AttributionSourceUtils.fixAttributionSourceInArgs(args);
             MethodParameterUtils.replaceFirstAppPkg(args);
@@ -265,13 +315,25 @@ public class ILocationManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("unregisterLocationListener")
+    public static class UnregisterLocationListener extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            IBinder binder = listenerBinder(args);
+            if (binder != null) {
+                BLocationManager.get().removeUpdates(binder);
+            }
+            return null;
+        }
+    }
+
     @ProxyMethod("removeUpdates")
     public static class RemoveUpdates extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            if (args != null && args.length > 0 && args[0] instanceof IInterface) {
-                IInterface listener = (IInterface) args[0];
-                BLocationManager.get().removeUpdates(listener.asBinder());
+            IBinder binder = listenerBinder(args);
+            if (binder != null) {
+                BLocationManager.get().removeUpdates(binder);
                 return 0;
             }
             return method.invoke(who, args);
@@ -285,15 +347,34 @@ public class ILocationManagerProxy extends BinderInvocationStub {
             try {
                 Object providerProperties = method.invoke(who, args);
                 if (providerProperties != null && BLocationManager.isFakeLocationEnable()) {
-                    BRProviderProperties.get(providerProperties)._set_mHasNetworkRequirement(false);
-                    if (BLocationManager.get().getCell(BActivityThread.getUserId(), BActivityThread.getAppPackageName()) == null) {
-                        BRProviderProperties.get(providerProperties)._set_mHasCellRequirement(false);
+                    try {
+                        BRProviderProperties.get(providerProperties)._set_mHasNetworkRequirement(false);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        if (BLocationManager.get().getCell(BActivityThread.getUserId(), BActivityThread.getAppPackageName()) == null) {
+                            BRProviderProperties.get(providerProperties)._set_mHasCellRequirement(false);
+                        }
+                    } catch (Throwable ignored) {
                     }
                 }
-                return providerProperties;
-            } catch (Throwable t) {
-                return null;
+                if (providerProperties != null) return providerProperties;
+            } catch (Throwable ignored) {
             }
+            if (BLocationManager.isFakeLocationEnable()) {
+                try {
+                    Class<?> builderClass = Class.forName("android.location.provider.ProviderProperties$Builder");
+                    Object builder = builderClass.getDeclaredConstructor().newInstance();
+                    builderClass.getMethod("setHasNetworkRequirement", boolean.class).invoke(builder, false);
+                    builderClass.getMethod("setHasCellRequirement", boolean.class).invoke(builder, false);
+                    builderClass.getMethod("setHasSatelliteRequirement", boolean.class).invoke(builder, true);
+                    builderClass.getMethod("setPowerUsage", int.class).invoke(builder, 1);
+                    builderClass.getMethod("setAccuracy", int.class).invoke(builder, 1);
+                    return builderClass.getMethod("build").invoke(builder);
+                } catch (Throwable ignored) {
+                }
+            }
+            return null;
         }
     }
 
@@ -317,7 +398,7 @@ public class ILocationManagerProxy extends BinderInvocationStub {
     public static class GetAllProviders extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return Arrays.asList(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER);
+            return Arrays.asList(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER, "fused");
         }
     }
 
@@ -377,10 +458,28 @@ public class ILocationManagerProxy extends BinderInvocationStub {
         location.setAltitude(150.0);
         location.setSpeed(0.0f);
         location.setBearing(0.0f);
-        location.setAccuracy(15.0f);
+        location.setAccuracy(3.0f);
         location.setTime(System.currentTimeMillis());
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1) {
             location.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            try {
+                location.setSpeedAccuracyMetersPerSecond(0.1f);
+                location.setBearingAccuracyDegrees(0.1f);
+                location.setVerticalAccuracyMeters(1.0f);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Method setMock = Location.class.getMethod("setMock", boolean.class);
+            setMock.invoke(location, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method setIsFromMock = Location.class.getMethod("setIsFromMockProvider", boolean.class);
+            setIsFromMock.invoke(location, false);
+        } catch (Throwable ignored) {
         }
         Bundle extras = new Bundle();
         extras.putInt("satellites", 12);
@@ -390,51 +489,115 @@ public class ILocationManagerProxy extends BinderInvocationStub {
 
     private static void scheduleFallbackLocationCallback(final Object[] args) {
         if (args == null) return;
-        for (final Object arg : args) {
-            if (arg != null && (arg instanceof IInterface || arg instanceof IBinder)) {
-                BlackBoxCore.get().getHandler().postDelayed(() -> {
-                    try {
-                        notifyListener(arg, createSafeFallbackLocation());
-                    } catch (Throwable ignored) {
-                    }
-                }, 150);
-            }
+        final IBinder binder = listenerBinder(args);
+        if (binder != null) {
+            BlackBoxCore.get().getHandler().postDelayed(() -> {
+                try {
+                    notifyListener(binder, createSafeFallbackLocation());
+                } catch (Throwable ignored) {
+                }
+            }, 150);
         }
     }
 
-    private static void notifyListener(Object listener, Location location) {
+    public static void notifyListener(Object listener, Location location) {
         if (listener == null || location == null) return;
-        try {
-            if (listener instanceof IBinder) {
-                try {
-                    Class<?> stubClass = Class.forName("android.location.ILocationListener$Stub");
-                    Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
-                    listener = asInterface.invoke(null, listener);
-                } catch (Throwable ignored) {
-                }
+        List<Location> locationList = Collections.singletonList(location);
+
+        IBinder binder = null;
+        if (listener instanceof IBinder) {
+            binder = (IBinder) listener;
+        } else if (listener instanceof IInterface) {
+            binder = ((IInterface) listener).asBinder();
+        }
+
+        String descriptor = null;
+        if (binder != null) {
+            try {
+                descriptor = binder.getInterfaceDescriptor();
+            } catch (Throwable ignored) {
             }
-            if (listener == null) return;
+        }
+        Log.d(TAG, "notifyListener: target=" + listener.getClass().getName() + " desc=" + descriptor + " loc=" + location.getLatitude() + "," + location.getLongitude());
+
+        // 1. Direct Java method invocation if listener is a local object (not a BinderProxy)
+        boolean isProxy = binder != null && binder.getClass().getName().contains("BinderProxy");
+        if (!isProxy) {
             for (Method m : listener.getClass().getMethods()) {
-                if (m.getName().equals("onLocationChanged")) {
-                    Class<?>[] pTypes = m.getParameterTypes();
-                    if (pTypes.length == 1 && pTypes[0] == Location.class) {
-                        m.invoke(listener, location);
-                        return;
-                    } else if (pTypes.length == 2 && pTypes[0] == Location.class) {
-                        m.invoke(listener, location, null);
-                        return;
-                    } else if (pTypes.length >= 1 && List.class.isAssignableFrom(pTypes[0])) {
-                        if (pTypes.length == 1) {
-                            m.invoke(listener, Collections.singletonList(location));
-                        } else {
-                            m.invoke(listener, Collections.singletonList(location), null);
+                String mName = m.getName();
+                Class<?>[] pTypes = m.getParameterTypes();
+                if ("onLocationChanged".equals(mName)) {
+                    try {
+                        m.setAccessible(true);
+                        if (pTypes.length == 2 && List.class.isAssignableFrom(pTypes[0])) {
+                            m.invoke(listener, locationList, null);
+                            return;
+                        } else if (pTypes.length == 1 && List.class.isAssignableFrom(pTypes[0])) {
+                            m.invoke(listener, locationList);
+                            return;
+                        } else if (pTypes.length == 2 && pTypes[0] == Location.class) {
+                            m.invoke(listener, location, null);
+                            return;
+                        } else if (pTypes.length == 1 && pTypes[0] == Location.class) {
+                            m.invoke(listener, location);
+                            return;
                         }
-                        return;
+                    } catch (Throwable t) {
+                        Log.d(TAG, "Direct onLocationChanged failed: " + t);
+                    }
+                } else if ("onLocation".equals(mName)) {
+                    try {
+                        m.setAccessible(true);
+                        if (pTypes.length == 1 && pTypes[0] == Location.class) {
+                            m.invoke(listener, location);
+                            return;
+                        }
+                    } catch (Throwable t) {
+                        Log.d(TAG, "Direct onLocation failed: " + t);
                     }
                 }
             }
-        } catch (Throwable t) {
-            Log.d(TAG, "notifyListener error: " + t.getMessage());
+        }
+
+        // 2. Transact via IBinder
+        if (binder != null) {
+            if ("android.location.ILocationCallback".equals(descriptor)) {
+                Parcel data = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken("android.location.ILocationCallback");
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        data.writeTypedObject(location, 0);
+                    } else {
+                        location.writeToParcel(data, 0);
+                    }
+                    binder.transact(1 /* TRANSACTION_onLocation */, data, null, IBinder.FLAG_ONEWAY);
+                    return;
+                } catch (Throwable t) {
+                    Log.w(TAG, "ILocationCallback transact failed: " + t);
+                } finally {
+                    data.recycle();
+                }
+            }
+
+            // Default / ILocationListener transact
+            Parcel data = Parcel.obtain();
+            try {
+                data.writeInterfaceToken("android.location.ILocationListener");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S /* API 31+ */) {
+                    data.writeTypedList(locationList);
+                    data.writeStrongBinder(null);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    data.writeTypedObject(location, 0);
+                } else {
+                    location.writeToParcel(data, 0);
+                }
+                binder.transact(1 /* TRANSACTION_onLocationChanged */, data, null, IBinder.FLAG_ONEWAY);
+                return;
+            } catch (Throwable t) {
+                Log.w(TAG, "ILocationListener transact failed: " + t);
+            } finally {
+                data.recycle();
+            }
         }
     }
 }

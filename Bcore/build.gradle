@@ -113,6 +113,7 @@ def android16ApiStubJar = tasks.register("android16ApiStubJar", Jar) {
 
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.jar", "*.aar"])
+    testImplementation 'junit:junit:4.13.2'
     // Android 16 added this hidden framework type to IServiceConnection.connected().
     // Compile against its name without bundling a counterfeit android.* class in Bcore.
     compileOnly files(android16ApiStubJar)

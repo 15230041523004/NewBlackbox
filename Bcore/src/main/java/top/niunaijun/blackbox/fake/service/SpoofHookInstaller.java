@@ -56,13 +56,13 @@ public final class SpoofHookInstaller {
             Slog.i(TAG, "real hardware for " + pkg + "; spoof hooks left inactive");
             return;
         }
+        if (!ArtMethodHook.selfTest()) {
+            Slog.w(TAG, "ART self-test failed; Java and native spoof hooks were not installed");
+            return;
+        }
         sInstalled = true;
         if (!cfg.grantCamera) installNativeCamera();
         if (!cfg.grantMic) installNativeMic(pkg);
-        if (!ArtMethodHook.selfTest()) {
-            Slog.w(TAG, "ART self-test failed; Java spoof hooks were not installed");
-            return;
-        }
         hookCamera();
         hookCamera2();
         hookMic();

@@ -13,15 +13,33 @@ public final class ArtMethodHook {
     private ArtMethodHook() {
     }
 
+    private static Boolean sSupported = null;
+
+    public static synchronized boolean isSupported() {
+        if (sSupported != null) return sSupported;
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            Slog.w("ArtMethodHook", "ART Java method hooks are disabled on Android 15+ (SDK " +
+                    android.os.Build.VERSION.SDK_INT + ") due to MarkCompact GC compaction layout changes");
+            sSupported = false;
+            return false;
+        }
+        sSupported = selfTestInternal();
+        return sSupported;
+    }
+
     /**
      * Hooks a probe and checks that the replacement body runs on a direct call.
      */
     public static boolean selfTest() {
+        return isSupported();
+    }
+
+    private static boolean selfTestInternal() {
         try {
             Method target = Probe.class.getDeclaredMethod("value");
             Method replacement = ProbeHook.class.getDeclaredMethod("value");
             Method backup = ProbeBackup.class.getDeclaredMethod("value");
-            if (!hook(target, replacement, backup)) return false;
+            if (!rawHook(target, replacement, backup)) return false;
             Probe receiver = new Probe();
             int got = receiver.value();
             Object original = call(backup, receiver);
@@ -41,6 +59,11 @@ public final class ArtMethodHook {
      * onto a boot-image method makes the GC abort.
      */
     public static boolean hook(Method target, Method replacement, Method backup) {
+        if (!isSupported()) return false;
+        return rawHook(target, replacement, backup);
+    }
+
+    private static boolean rawHook(Method target, Method replacement, Method backup) {
         if (target == null || replacement == null || backup == null) return false;
         if (!JniHook.copyArtMethod(target, backup)) return false;
         if (!JniHook.redirectArtMethod(replacement, target)) return false;

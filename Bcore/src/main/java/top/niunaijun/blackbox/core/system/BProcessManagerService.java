@@ -28,10 +28,10 @@ import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.utils.FileUtils;
+import top.niunaijun.blackbox.utils.provider.ProviderCall;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.ApplicationThreadCompat;
 import top.niunaijun.blackbox.utils.compat.BundleCompat;
-import top.niunaijun.blackbox.utils.provider.ProviderCall;
 
 
 public class BProcessManagerService implements ISystemService {
@@ -93,7 +93,13 @@ public class BProcessManagerService implements ISystemService {
                 mPidsSelfLocked.remove(app);
                 app = null;
             } else {
-                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                if (app.pid <= 0) {
+                    if (callingPid > 0 && callingPid != Process.myPid()) {
+                        app.pid = callingPid;
+                    } else {
+                        app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                    }
+                }
             }
         }
         return app;
@@ -137,20 +143,8 @@ public class BProcessManagerService implements ISystemService {
     }
 
     private int parseBPid(String stubProcessName) {
-        String prefix;
-        if (stubProcessName == null) {
-            return -1;
-        } else {
-            prefix = BlackBoxCore.getHostPkg() + ":p";
-        }
-        if (stubProcessName.startsWith(prefix)) {
-            try {
-                return Integer.parseInt(stubProcessName.substring(prefix.length()));
-            } catch (NumberFormatException e) {
-                
-            }
-        }
-        return -1;
+        return top.niunaijun.blackbox.core.system.tls.StubGuestReattach.stubBpid(
+                stubProcessName, BlackBoxCore.getHostPkg());
     }
 
     private boolean initAppProcessL(ProcessRecord record) {
@@ -162,6 +156,16 @@ public class BProcessManagerService implements ISystemService {
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
         if (appThread == null || !appThread.isBinderAlive()) {
             return false;
+        }
+        if (init != null) {
+            int pid = init.getInt("_Black_|_pid_", -1);
+            if (pid > 0) {
+                record.pid = pid;
+            }
+            long ticks = init.getLong("_Black_|_start_ticks_", -1);
+            if (ticks > 0) {
+                record.startTicks = ticks;
+            }
         }
         attachClientL(record, appThread);
 
@@ -290,6 +294,26 @@ public class BProcessManagerService implements ISystemService {
                 if (processRecord.pid == pid)
                     return processRecord;
             }
+            String procName = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(pid);
+            if (procName != null && !procName.isEmpty()) {
+                int stubBpid = parseBPid(procName);
+                if (stubBpid >= 0) {
+                    for (ProcessRecord record : mPidsSelfLocked) {
+                        if (record.bpid == stubBpid) {
+                            record.pid = pid;
+                            return record;
+                        }
+                    }
+                }
+                for (ProcessRecord record : mPidsSelfLocked) {
+                    if (procName.equals(record.processName) ||
+                        procName.equals(record.getPackageName()) ||
+                        procName.startsWith(record.getPackageName() + ":")) {
+                        record.pid = pid;
+                        return record;
+                    }
+                }
+            }
             return null;
         }
     }
@@ -349,20 +373,150 @@ public class BProcessManagerService implements ISystemService {
     }
 
     public NetworkCaller resolveNetworkCaller(int pid) {
+        NetworkCaller known = lookupNetworkCaller(pid);
+        if (known != null) {
+            return known;
+        }
+        return reattachStubGuest(pid);
+    }
+
+    private NetworkCaller lookupNetworkCaller(int pid) {
         synchronized (mPidsSelfLocked) {
             for (ProcessRecord record : mPidsSelfLocked) {
                 if (record.pid == pid) {
-                    return new NetworkCaller(
-                        record.userId,
-                        record.getPackageName(),
-                        record.processName,
-                        record.pid,
-                        record.bpid
-                    );
+                    return callerOf(record);
+                }
+            }
+            String procName = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(pid);
+            if (procName != null && !procName.isEmpty()) {
+                int stubBpid = parseBPid(procName);
+                if (stubBpid >= 0) {
+                    for (ProcessRecord record : mPidsSelfLocked) {
+                        if (record.bpid == stubBpid) {
+                            record.pid = pid;
+                            return callerOf(record);
+                        }
+                    }
+                }
+                for (ProcessRecord record : mPidsSelfLocked) {
+                    if (procName.equals(record.processName) ||
+                        procName.equals(record.getPackageName()) ||
+                        procName.startsWith(record.getPackageName() + ":")) {
+                        record.pid = pid;
+                        return callerOf(record);
+                    }
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * The engine process can restart and drop {@link #mPidsSelfLocked} while the
+     * guest stub is still initialized. Ask that stub who it is and record the
+     * answer. A stub that was never initialized, or that names another slot,
+     * is left unresolved so {@code enforceMainCaller} still rejects it.
+     */
+    private NetworkCaller reattachStubGuest(int pid) {
+        if (pid <= 0 || pid == Process.myPid()) {
+            return null;
+        }
+        String procName = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(pid);
+        String hostPackage = BlackBoxCore.getHostPkg();
+        int bpid = top.niunaijun.blackbox.core.system.tls.StubGuestReattach.stubBpid(procName, hostPackage);
+        if (bpid < 0) {
+            return null;
+        }
+        Bundle identity = ProviderCall.callSafely(
+                ProxyManifest.getProxyAuthorities(bpid),
+                "_Black_|_process_identity_",
+                null,
+                new Bundle());
+        if (identity == null) {
+            return null;
+        }
+        top.niunaijun.blackbox.core.system.tls.StubGuestReattach.Identity reported =
+                new top.niunaijun.blackbox.core.system.tls.StubGuestReattach.Identity(
+                        identity.getString("packageName"),
+                        identity.getString("processName"),
+                        identity.getInt("userId", -1),
+                        identity.getInt("bpid", -1));
+        if (top.niunaijun.blackbox.core.system.tls.StubGuestReattach.accept(
+                procName, hostPackage, reported, pid, Process.myPid()) == null) {
+            return null;
+        }
+        ApplicationInfo info = BPackageManagerService.get().getApplicationInfo(
+                reported.packageName, 0, reported.userId);
+        if (info == null) {
+            return null;
+        }
+        synchronized (mProcessLock) {
+            synchronized (mPidsSelfLocked) {
+                for (ProcessRecord record : mPidsSelfLocked) {
+                    if (record.pid == pid) {
+                        return callerOf(record);
+                    }
+                }
+                for (ProcessRecord record : new ArrayList<>(mPidsSelfLocked)) {
+                    if (record.bpid != bpid || record.pid == pid) {
+                        continue;
+                    }
+                    String owner = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(record.pid);
+                    if (owner != null && !owner.isEmpty()) {
+                        return null;
+                    }
+                    mPidsSelfLocked.remove(record);
+                    Map<String, ProcessRecord> owners = mProcessMap.get(record.buid);
+                    if (owners != null && owners.get(record.processName) == record) {
+                        owners.remove(record.processName);
+                        if (owners.isEmpty()) {
+                            mProcessMap.remove(record.buid);
+                        }
+                    }
+                }
+                int appId = BPackageManagerService.get().getAppId(reported.packageName);
+                int buid = BUserHandle.getUid(reported.userId, appId);
+                Map<String, ProcessRecord> processes = mProcessMap.get(buid);
+                if (processes == null) {
+                    processes = new HashMap<>();
+                    mProcessMap.put(buid, processes);
+                }
+                ProcessRecord previous = processes.get(reported.processName);
+                if (previous != null && previous.pid != pid) {
+                    String owner = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(previous.pid);
+                    if (owner != null && !owner.isEmpty()) {
+                        return null;
+                    }
+                    mPidsSelfLocked.remove(previous);
+                }
+                ProcessRecord app = new ProcessRecord(info, reported.processName);
+                app.uid = Process.myUid();
+                app.bpid = bpid;
+                app.buid = appId;
+                app.callingBUid = appId;
+                app.userId = reported.userId;
+                app.pid = pid;
+                long ticks = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readStartTicks(pid);
+                if (ticks > 0) {
+                    app.startTicks = ticks;
+                }
+                processes.put(reported.processName, app);
+                mPidsSelfLocked.add(app);
+                Slog.d(TAG, "reattached stub guest pid=" + pid + " bpid=" + bpid
+                        + " package=" + reported.packageName);
+                return callerOf(app);
+            }
+        }
+    }
+
+    private static NetworkCaller callerOf(ProcessRecord record) {
+        return new NetworkCaller(
+                record.userId,
+                record.getPackageName(),
+                record.processName,
+                record.pid,
+                record.bpid
+        );
     }
 
     private static void removeProc(ProcessRecord record) {

@@ -88,6 +88,8 @@ public final class BTlsRouteRegistryService extends IRouteRegistry.Stub implemen
     private IBinder proxyDeathToken;
     private IBinder.DeathRecipient proxyDeathRecipient;
     private boolean nativeReady;
+    private int observerRestarts;
+    private final ThreadLocal<Boolean> observerRestartThread = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private boolean networkObserverReady;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -490,13 +492,31 @@ public final class BTlsRouteRegistryService extends IRouteRegistry.Stub implemen
             networkSnapshot = next;
             return;
         }
-        if (!nativeUpdateNetworkEpoch(next.epoch, next.isAvailable())) {
-            failClosedForNetworkObserverLocked("native_update_rejected");
-            return;
+        int updated = nativeUpdateNetworkEpoch(next.epoch, next.isAvailable());
+        switch (TlsNetworkEpochUpdate.effect(updated, onObserverRestartThread(), observerRestarts)) {
+            case APPLY:
+                observerRestarts = 0;
+                networkSnapshot = next;
+                Log.i(TAG, "TLS_NETWORK_EPOCH_CHANGED available=" + next.isAvailable() +
+                        " epoch=" + next.epoch);
+                return;
+            case DROP_PROXY:
+                // The epoch was committed and the native proxy fd is already closed.
+                // Keep the observer up so the proxy can open a new channel.
+                networkSnapshot = next;
+                Log.w(TAG, "TLS_NETWORK_EPOCH_TRANSPORT_DROPPED available=" + next.isAvailable() +
+                        " epoch=" + next.epoch);
+                clearProxyLocked();
+                return;
+            case STAY_CLOSED:
+            case RESTART_OBSERVER:
+            default:
+                failClosedForNetworkObserverLocked("native_update_rejected");
         }
-        networkSnapshot = next;
-        Log.i(TAG, "TLS_NETWORK_EPOCH_CHANGED available=" + next.isAvailable() +
-                " epoch=" + next.epoch);
+    }
+
+    private boolean onObserverRestartThread() {
+        return Boolean.TRUE.equals(observerRestartThread.get());
     }
 
     private void failClosedForNetworkObserverLocked(String reason) {
@@ -504,6 +524,30 @@ public final class BTlsRouteRegistryService extends IRouteRegistry.Stub implemen
         stopNetworkObserverLocked();
         nativeReady = false;
         clearProxyLocked();
+        if (TlsNetworkEpochUpdate.effect(TlsNetworkEpochUpdate.REJECTED, onObserverRestartThread(), observerRestarts)
+                == TlsNetworkEpochUpdate.Effect.STAY_CLOSED) {
+            Log.e(TAG, "TLS_NETWORK_OBSERVER_RESTART_ABORTED reason=" + reason
+                    + " restarts=" + observerRestarts);
+            return;
+        }
+        observerRestarts++;
+        Thread restart = new Thread(() -> {
+            observerRestartThread.set(Boolean.TRUE);
+            try {
+                systemReady();
+                synchronized (BTlsRouteRegistryService.this) {
+                    Log.i(TAG, "TLS_NETWORK_OBSERVER_RESTARTED nativeReady=" + nativeReady
+                            + " observerReady=" + networkObserverReady
+                            + " available=" + (networkSnapshot != null && networkSnapshot.isAvailable())
+                            + " epoch=" + (networkSnapshot == null ? 0 : networkSnapshot.epoch));
+                }
+            } catch (Throwable error) {
+                Log.e(TAG, "TLS_NETWORK_OBSERVER_RESTART_FAILED reason=" + reason, error);
+            } finally {
+                observerRestartThread.set(Boolean.FALSE);
+            }
+        }, "tls-network-observer-restart");
+        restart.start();
     }
 
     private void stopNetworkObserverLocked() {
@@ -550,7 +594,7 @@ public final class BTlsRouteRegistryService extends IRouteRegistry.Stub implemen
             String caGeneration, String[] exclusionNames, boolean[] exclusionSubdomains);
     private static native int nativeOpenProxyChannel(String proxyGeneration);
     private static native boolean nativeRegisterProxyTransport(String proxyGeneration, String listenerGeneration);
-    private static native boolean nativeUpdateNetworkEpoch(long networkEpoch, boolean networkAvailable);
+    private static native int nativeUpdateNetworkEpoch(long networkEpoch, boolean networkAvailable);
     private static native boolean nativeIsProxyChannelReady();
     private static native void nativeCloseProxyChannel();
     private static native void nativeCloseGuestSession(String guestSessionId);
