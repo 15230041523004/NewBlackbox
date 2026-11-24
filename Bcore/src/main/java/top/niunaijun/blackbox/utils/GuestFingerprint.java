@@ -222,6 +222,11 @@ public final class GuestFingerprint {
             return String.format("%016x", hash);
         }
         if ("bluetooth_name".equals(key) || "device_name".equals(key)) {
+            String pkg = top.niunaijun.blackbox.app.BActivityThread.getAppPackageName();
+            AppSpoofConfig spoofConfig = VirtualResourceManager.getSpoofConfig(pkg);
+            if (spoofConfig != null && spoofConfig.bluetoothSpoof && !TextUtils.isEmpty(spoofConfig.bluetoothName)) {
+                return spoofConfig.bluetoothName;
+            }
             GuestFingerprint fp = get();
             if (fp != null && fp.active && !TextUtils.isEmpty(fp.model)) {
                 return fp.model;

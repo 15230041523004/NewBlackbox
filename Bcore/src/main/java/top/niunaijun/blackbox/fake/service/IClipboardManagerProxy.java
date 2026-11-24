@@ -14,7 +14,9 @@ import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.utils.AppSpoofConfig;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.VirtualResourceManager;
 
 public class IClipboardManagerProxy extends BinderInvocationStub {
     public static final String TAG = "IClipboardManagerProxy";
@@ -52,10 +54,23 @@ public class IClipboardManagerProxy extends BinderInvocationStub {
         return BActivityThread.getUserId();
     }
 
+    private static boolean isIsolationEnabled() {
+        try {
+            String pkg = BActivityThread.getAppPackageName();
+            AppSpoofConfig cfg = VirtualResourceManager.getSpoofConfig(pkg);
+            return cfg == null || cfg.clipboardIsolation;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     @ProxyMethod("getPrimaryClip")
     public static class GetPrimaryClip extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (!isIsolationEnabled()) {
+                return method.invoke(who, args);
+            }
             int userId = getCurrentUserId();
             ClipData data = sVirtualClipboards.get(userId);
             return data;
@@ -66,6 +81,9 @@ public class IClipboardManagerProxy extends BinderInvocationStub {
     public static class SetPrimaryClip extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (!isIsolationEnabled()) {
+                return method.invoke(who, args);
+            }
             if (args != null && args.length > 0 && args[0] instanceof ClipData) {
                 int userId = getCurrentUserId();
                 sVirtualClipboards.put(userId, (ClipData) args[0]);
@@ -78,6 +96,9 @@ public class IClipboardManagerProxy extends BinderInvocationStub {
     public static class HasPrimaryClip extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (!isIsolationEnabled()) {
+                return method.invoke(who, args);
+            }
             int userId = getCurrentUserId();
             return sVirtualClipboards.containsKey(userId);
         }
@@ -87,6 +108,9 @@ public class IClipboardManagerProxy extends BinderInvocationStub {
     public static class GetPrimaryClipDescription extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (!isIsolationEnabled()) {
+                return method.invoke(who, args);
+            }
             int userId = getCurrentUserId();
             ClipData data = sVirtualClipboards.get(userId);
             if (data != null) {
@@ -100,6 +124,9 @@ public class IClipboardManagerProxy extends BinderInvocationStub {
     public static class HasClipboardText extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (!isIsolationEnabled()) {
+                return method.invoke(who, args);
+            }
             int userId = getCurrentUserId();
             ClipData data = sVirtualClipboards.get(userId);
             if (data != null && data.getItemCount() > 0) {

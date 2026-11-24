@@ -65,14 +65,18 @@ public class IWifiManagerProxy extends BinderInvocationStub {
             if (wifiInfo == null) {
                 return null;
             }
+            top.niunaijun.blackbox.utils.AppSpoofConfig spoofConfig = top.niunaijun.blackbox.utils.VirtualResourceManager.getSpoofConfig(pkg);
+            String customSsid = (spoofConfig != null && spoofConfig.wifiSsid != null && !spoofConfig.wifiSsid.trim().isEmpty())
+                    ? spoofConfig.wifiSsid.trim() : null;
             GuestFingerprint fp = GuestFingerprint.get();
             String mac = fp.active && fp.mac.length() > 0 ? fp.mac : "ac:62:5a:82:65:c4";
-            String ssid = fp.active ? "AndroidAP" : "Home_Wi-Fi_5G";
+            String ssid = customSsid != null ? customSsid : (fp.active ? "AndroidAP" : "Home_Wi-Fi_5G");
             BRWifiInfo.get(wifiInfo)._set_mMacAddress(mac);
             GuestWifiScan.Ap ap = wifiSpoof ? GuestWifiScan.strongest(pkg) : null;
             if (ap != null) {
                 BRWifiInfo.get(wifiInfo)._set_mBSSID(ap.bssid);
-                BRWifiInfo.get(wifiInfo)._set_mWifiSsid(BRWifiSsid.get().createFromAsciiEncoded(ap.ssid));
+                String activeSsid = customSsid != null ? customSsid : ap.ssid;
+                BRWifiInfo.get(wifiInfo)._set_mWifiSsid(BRWifiSsid.get().createFromAsciiEncoded(activeSsid));
                 BRWifiInfo.get(wifiInfo)._set_mRssi(ap.level(SystemClock.elapsedRealtime()));
                 BRWifiInfo.get(wifiInfo)._set_mFrequency(ap.frequency);
                 BRWifiInfo.get(wifiInfo)._set_mSupplicantState(SupplicantState.COMPLETED);

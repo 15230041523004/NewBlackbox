@@ -55,6 +55,11 @@ public class ISettingsProviderProxy extends ClassInvocationStub {
                             return "0";
                         }
                         if (key.equals("bluetooth_name") || key.equals("device_name")) {
+                            String pkg = BActivityThread.getAppPackageName();
+                            top.niunaijun.blackbox.utils.AppSpoofConfig spoofConfig = top.niunaijun.blackbox.utils.VirtualResourceManager.getSpoofConfig(pkg);
+                            if (spoofConfig != null && spoofConfig.bluetoothSpoof && !android.text.TextUtils.isEmpty(spoofConfig.bluetoothName)) {
+                                return spoofConfig.bluetoothName;
+                            }
                             top.niunaijun.blackbox.utils.GuestFingerprint fp = top.niunaijun.blackbox.utils.GuestFingerprint.get();
                             if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.model)) {
                                 return fp.model;
@@ -97,6 +102,11 @@ public class ISettingsProviderProxy extends ClassInvocationStub {
                             return "0";
                         }
                         if (key.equals("bluetooth_name") || key.equals("device_name")) {
+                            String pkg = BActivityThread.getAppPackageName();
+                            top.niunaijun.blackbox.utils.AppSpoofConfig spoofConfig = top.niunaijun.blackbox.utils.VirtualResourceManager.getSpoofConfig(pkg);
+                            if (spoofConfig != null && spoofConfig.bluetoothSpoof && !android.text.TextUtils.isEmpty(spoofConfig.bluetoothName)) {
+                                return spoofConfig.bluetoothName;
+                            }
                             top.niunaijun.blackbox.utils.GuestFingerprint fp = top.niunaijun.blackbox.utils.GuestFingerprint.get();
                             if (fp != null && fp.active && !android.text.TextUtils.isEmpty(fp.model)) {
                                 return fp.model;

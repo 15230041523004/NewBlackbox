@@ -34,13 +34,19 @@ public class AppSpoofConfig {
     public final boolean micFineTune;
     public final float micIndexRate;
     public final String micBackend;
+    public final boolean clipboardIsolation;
+    public final boolean bluetoothSpoof;
+    public final String bluetoothName;
+    public final String wifiSsid;
 
     private AppSpoofConfig(boolean grantCamera, boolean grantMic, boolean grantSensors,
                            boolean cameraAudioFromVideo, boolean cameraFillFrame,
                            String micMode, String micProfile, float micInputGain,
                            float micPitchSemitones, float micFormantShift,
                            boolean micUnderflowSilence, boolean micFineTune,
-                           float micIndexRate, String micBackend) {
+                           float micIndexRate, String micBackend,
+                           boolean clipboardIsolation, boolean bluetoothSpoof,
+                           String bluetoothName, String wifiSsid) {
         this.grantCamera = grantCamera;
         this.grantMic = grantMic;
         this.grantSensors = grantSensors;
@@ -55,6 +61,10 @@ public class AppSpoofConfig {
         this.micFineTune = micFineTune;
         this.micIndexRate = micIndexRate;
         this.micBackend = micBackend != null ? micBackend : "auto";
+        this.clipboardIsolation = clipboardIsolation;
+        this.bluetoothSpoof = bluetoothSpoof;
+        this.bluetoothName = bluetoothName != null ? bluetoothName : "";
+        this.wifiSsid = wifiSsid != null ? wifiSsid : "";
     }
 
     public static AppSpoofConfig fromFile(File f) {
@@ -84,11 +94,16 @@ public class AppSpoofConfig {
             boolean fineTune = o.optBoolean("mic_fine_tune", false);
             float indexRate = clamp((float) o.optDouble("mic_index_rate", 0.75), 0f, 1f);
             String backend = o.optString("mic_backend", "auto");
+            boolean clipboard = o.optBoolean("clipboard_isolation", true);
+            boolean btSpoof = o.optBoolean("bluetooth_spoof", false);
+            String btName = o.optString("bluetooth_name", "");
+            String wifiSsid = o.optString("wifi_ssid", "");
             return new AppSpoofConfig(cam, mic, sens,
                     "video".equals(o.optString("camera_audio_source", "microphone")),
                     "fill".equals(o.optString("camera_scale_mode", "fit")),
                     mode, profile, gain, pitch, formant,
-                    silenceUnderflow, fineTune, indexRate, backend);
+                    silenceUnderflow, fineTune, indexRate, backend,
+                    clipboard, btSpoof, btName, wifiSsid);
         } catch (Exception e) {
             Slog.w("AppSpoofConfig", "Failed to parse config: " + e.getMessage());
             return defaults();
@@ -118,7 +133,8 @@ public class AppSpoofConfig {
 
     private static AppSpoofConfig defaults() {
         return new AppSpoofConfig(true, true, true, false, false,
-                "file", "female", 1f, 4f, 0.25f, false, false, 0.75f, "auto");
+                "file", "female", 1f, 4f, 0.25f, false, false, 0.75f, "auto",
+                true, false, "", "");
     }
 
     private static String normalizeMode(String value) {
