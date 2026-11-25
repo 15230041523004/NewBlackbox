@@ -84,7 +84,7 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         try {
             return processRecord.bActivityThread.acquireContentProviderClient(providerInfo);
         } catch (Throwable t) {
-            t.printStackTrace();
+            android.util.Log.w(TAG, "acquireContentProviderClient failed for " + providerInfo.name + " in pid=" + processRecord.pid + ": " + t.getMessage());
             return null;
         }
     }
@@ -176,19 +176,31 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     public RunningAppProcessInfo getRunningAppProcesses(String callerPackage, int userId) throws RemoteException {
         ActivityManager manager = (ActivityManager)
                 BlackBoxCore.getContext().getSystemService(Context.ACTIVITY_SERVICE);
-        List<ActivityManager.RunningAppProcessInfo> runningAppProcesses = manager.getRunningAppProcesses();
+        List<ActivityManager.RunningAppProcessInfo> runningAppProcesses = null;
+        try {
+            runningAppProcesses = manager != null ? manager.getRunningAppProcesses() : null;
+        } catch (Throwable ignored) {}
         Map<Integer, ActivityManager.RunningAppProcessInfo> runningProcessMap = new HashMap<>();
-        for (ActivityManager.RunningAppProcessInfo runningProcess : runningAppProcesses) {
-            runningProcessMap.put(runningProcess.pid, runningProcess);
+        if (runningAppProcesses != null) {
+            for (ActivityManager.RunningAppProcessInfo runningProcess : runningAppProcesses) {
+                runningProcessMap.put(runningProcess.pid, runningProcess);
+            }
         }
         List<ProcessRecord> packageProcessAsUser = BProcessManagerService.get().getPackageProcessAsUser(callerPackage, userId);
 
         RunningAppProcessInfo appProcessInfo = new RunningAppProcessInfo();
         for (ProcessRecord processRecord : packageProcessAsUser) {
+            if (processRecord.pid <= 0) continue;
             ActivityManager.RunningAppProcessInfo runningAppProcessInfo = runningProcessMap.get(processRecord.pid);
             if (runningAppProcessInfo != null) {
                 runningAppProcessInfo.processName = processRecord.processName;
                 appProcessInfo.mAppProcessInfoList.add(runningAppProcessInfo);
+            } else {
+                ActivityManager.RunningAppProcessInfo fallback = new ActivityManager.RunningAppProcessInfo();
+                fallback.pid = processRecord.pid;
+                fallback.processName = processRecord.processName;
+                fallback.uid = processRecord.uid;
+                appProcessInfo.mAppProcessInfoList.add(fallback);
             }
         }
         return appProcessInfo;

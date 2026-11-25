@@ -893,6 +893,7 @@ public class BlackBoxCore extends ClientConfiguration {
         initNotificationManager();
 
         String processName = getProcessName(getContext());
+        sProcessName = processName;
         if (processName.equals(BlackBoxCore.getHostPkg())) {
             mProcessType = ProcessType.Main;
         } else if (processName.endsWith(getContext().getString(R.string.black_box_service_name))) {
@@ -1499,6 +1500,22 @@ public class BlackBoxCore extends ClientConfiguration {
             throw new RuntimeException("processName = null");
         }
         return processName;
+    }
+
+    private static String sProcessName;
+
+    public static String getProcessName() {
+        if (sProcessName != null) {
+            return sProcessName;
+        }
+        if (getContext() != null) {
+            try {
+                sProcessName = getProcessName(getContext());
+                return sProcessName;
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
     }
 
     public static boolean is64Bit() {

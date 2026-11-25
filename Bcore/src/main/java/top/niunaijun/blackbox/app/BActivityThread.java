@@ -477,6 +477,26 @@ public class BActivityThread extends IBActivityThread.Stub {
 
         mBoundApplication = bindData;
 
+        synchronized (mConfigLock) {
+            if (this.mAppConfig == null) {
+                int bpid = top.niunaijun.blackbox.proxy.ProxyContentProvider.sCurrentBpid;
+                if (bpid < 0) {
+                    String stubProc = BlackBoxCore.getProcessName();
+                    bpid = top.niunaijun.blackbox.core.system.tls.StubGuestReattach.stubBpid(stubProc, BlackBoxCore.getHostPkg());
+                }
+                AppConfig config = new AppConfig();
+                config.packageName = packageName;
+                config.processName = processName;
+                config.bpid = bpid;
+                config.userId = BActivityThread.getUserId();
+                config.buid = applicationInfo.uid;
+                config.uid = android.os.Process.myUid();
+                config.callingBUid = config.buid;
+                config.token = asBinder();
+                this.mAppConfig = config;
+            }
+        }
+
         
         if (BRNetworkSecurityConfigProvider.getRealClass() != null) {
             Security.removeProvider("AndroidNSSP");

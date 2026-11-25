@@ -16,8 +16,34 @@ import top.niunaijun.blackbox.utils.compat.BundleCompat;
 
 
 public class ProxyContentProvider extends ContentProvider {
+    public static int sCurrentBpid = -1;
+
+    private int getSubclassBpid() {
+        String name = getClass().getSimpleName();
+        if (name.startsWith("P")) {
+            try {
+                return Integer.parseInt(name.substring(1));
+            } catch (Throwable ignored) {
+            }
+        }
+        return -1;
+    }
+
+    @Override
+    public void attachInfo(android.content.Context context, android.content.pm.ProviderInfo info) {
+        super.attachInfo(context, info);
+        int bpid = getSubclassBpid();
+        if (bpid >= 0) {
+            sCurrentBpid = bpid;
+        }
+    }
+
     @Override
     public boolean onCreate() {
+        int bpid = getSubclassBpid();
+        if (bpid >= 0) {
+            sCurrentBpid = bpid;
+        }
         return false;
     }
 
@@ -26,20 +52,30 @@ public class ProxyContentProvider extends ContentProvider {
     public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
         if ("_Black_|_process_identity_".equals(method)) {
             AppConfig config = BActivityThread.getAppConfig();
-            if (config == null || config.packageName == null || config.processName == null) {
+            String packageName = config != null ? config.packageName : BActivityThread.getAppPackageName();
+            String processName = config != null ? config.processName : BActivityThread.getAppProcessName();
+            int userId = config != null ? config.userId : BActivityThread.getUserId();
+            int bpid = config != null ? config.bpid : sCurrentBpid;
+            if (bpid < 0) {
+                bpid = getSubclassBpid();
+            }
+            if (packageName == null || processName == null || bpid < 0) {
                 return null;
             }
             Bundle bundle = new Bundle();
-            bundle.putString("packageName", config.packageName);
-            bundle.putString("processName", config.processName);
-            bundle.putInt("userId", config.userId);
-            bundle.putInt("bpid", config.bpid);
+            bundle.putString("packageName", packageName);
+            bundle.putString("processName", processName);
+            bundle.putInt("userId", userId);
+            bundle.putInt("bpid", bpid);
             return bundle;
         }
         if (method.equals("_Black_|_init_process_")) {
             assert extras != null;
             extras.setClassLoader(AppConfig.class.getClassLoader());
             AppConfig appConfig = extras.getParcelable(AppConfig.KEY);
+            if (appConfig != null) {
+                sCurrentBpid = appConfig.bpid;
+            }
             BlackBoxCore.currentActivityThread().initProcess(appConfig);
 
             Bundle bundle = new Bundle();

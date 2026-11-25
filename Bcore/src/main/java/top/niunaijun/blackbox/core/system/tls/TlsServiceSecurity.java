@@ -38,6 +38,10 @@ public final class TlsServiceSecurity {
     public static String readProcessName(int pid) {
         String cmdline = readCmdline(pid);
         if (!cmdline.isEmpty()) return cmdline;
+        return getSystemProcessName(pid);
+    }
+
+    public static String getSystemProcessName(int pid) {
         try {
             Context context = BlackBoxCore.getContext();
             if (context == null) return "";

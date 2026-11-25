@@ -252,13 +252,19 @@ public class BProcessManagerService implements ISystemService {
         synchronized (mProcessLock) {
             int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));
             Map<String, ProcessRecord> process = mProcessMap.get(buid);
-            if (process == null)
-                return;
-            for (ProcessRecord value : process.values()) {
-                value.kill();
-                mPidsSelfLocked.remove(value);
+            if (process != null) {
+                for (ProcessRecord value : process.values()) {
+                    value.kill();
+                    mPidsSelfLocked.remove(value);
+                }
+                mProcessMap.remove(buid);
             }
-            mProcessMap.remove(buid);
+            for (ProcessRecord record : new ArrayList<>(mPidsSelfLocked)) {
+                if (record.userId == userId && packageName.equals(record.getPackageName())) {
+                    record.kill();
+                    mPidsSelfLocked.remove(record);
+                }
+            }
         }
     }
 
@@ -425,6 +431,13 @@ public class BProcessManagerService implements ISystemService {
         String hostPackage = BlackBoxCore.getHostPkg();
         int bpid = top.niunaijun.blackbox.core.system.tls.StubGuestReattach.stubBpid(procName, hostPackage);
         if (bpid < 0) {
+            String sysProc = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.getSystemProcessName(pid);
+            bpid = top.niunaijun.blackbox.core.system.tls.StubGuestReattach.stubBpid(sysProc, hostPackage);
+            if (bpid >= 0) {
+                procName = sysProc;
+            }
+        }
+        if (bpid < 0) {
             return null;
         }
         Bundle identity = ProviderCall.callSafely(
@@ -483,11 +496,14 @@ public class BProcessManagerService implements ISystemService {
                 }
                 ProcessRecord previous = processes.get(reported.processName);
                 if (previous != null && previous.pid != pid) {
-                    String owner = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(previous.pid);
-                    if (owner != null && !owner.isEmpty()) {
-                        return null;
+                    if (previous.bpid == bpid) {
+                        mPidsSelfLocked.remove(previous);
+                    } else {
+                        String owner = top.niunaijun.blackbox.core.system.tls.TlsServiceSecurity.readProcessName(previous.pid);
+                        if (owner == null || owner.isEmpty()) {
+                            mPidsSelfLocked.remove(previous);
+                        }
                     }
-                    mPidsSelfLocked.remove(previous);
                 }
                 ProcessRecord app = new ProcessRecord(info, reported.processName);
                 app.uid = Process.myUid();
