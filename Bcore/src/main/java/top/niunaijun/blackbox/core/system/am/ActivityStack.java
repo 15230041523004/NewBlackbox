@@ -104,6 +104,14 @@ public class ActivityStack {
         }
         Log.d(TAG, "startActivityLocked : " + resolveInfo.activityInfo);
         ActivityInfo activityInfo = resolveInfo.activityInfo;
+        if (activityInfo != null && activityInfo.name != null && activityInfo.name.contains("ProcessPhoenix")) {
+            Slog.w(TAG, "startActivityLocked: rejecting ProcessPhoenix restart: " + activityInfo.name);
+            return 0;
+        }
+        if (isProcessPhoenix(intent)) {
+            Slog.w(TAG, "startActivityLocked: rejecting ProcessPhoenix intent: " + intent);
+            return 0;
+        }
 
         ActivityRecord sourceRecord = findActivityRecordByToken(userId, resultTo);
         if (sourceRecord == null) {
@@ -552,17 +560,80 @@ public class ActivityStack {
         }
     }
 
+    public static boolean isProcessPhoenix(Intent intent) {
+        if (intent == null) return false;
+        ComponentName cn = intent.getComponent();
+        if (cn != null) {
+            String cls = cn.getClassName();
+            if (cls != null && cls.contains("ProcessPhoenix")) {
+                return true;
+            }
+        }
+        try {
+            if (intent.hasExtra("phoenix_restart_intents") || intent.hasExtra("phoenix_main_process_pid")) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     @SuppressWarnings("deprecation")
     private void synchronizeTasks() {
         List<ActivityManager.RecentTaskInfo> recentTasks = mAms.getRecentTasks(100, 0);
         Map<Integer, TaskRecord> newTacks = new LinkedHashMap<>();
-        for (int i = recentTasks.size() - 1; i >= 0; i--) {
-            ActivityManager.RecentTaskInfo next = recentTasks.get(i);
-            TaskRecord taskRecord = mTasks.get(next.id);
-            if (taskRecord == null)
-                continue;
-            newTacks.put(next.id, taskRecord);
+        Set<Integer> currentTaskIds = new HashSet<>();
+        if (recentTasks != null) {
+            for (int i = recentTasks.size() - 1; i >= 0; i--) {
+                ActivityManager.RecentTaskInfo next = recentTasks.get(i);
+                currentTaskIds.add(next.id);
+                TaskRecord taskRecord = mTasks.get(next.id);
+                if (taskRecord == null)
+                    continue;
+                newTacks.put(next.id, taskRecord);
+            }
         }
+
+        for (Map.Entry<Integer, TaskRecord> entry : mTasks.entrySet()) {
+            int taskId = entry.getKey();
+            if (!currentTaskIds.contains(taskId)) {
+                TaskRecord removedTask = entry.getValue();
+                Slog.d(TAG, "Task swiped/removed from recents: taskId=" + taskId + ", userId=" + removedTask.userId);
+                Set<String> removedPackages = new HashSet<>();
+                synchronized (removedTask.activities) {
+                    for (ActivityRecord ar : removedTask.activities) {
+                        if (ar != null && ar.info != null && ar.info.packageName != null) {
+                            removedPackages.add(ar.info.packageName);
+                        }
+                    }
+                }
+                for (String pkg : removedPackages) {
+                    boolean stillActiveInAnotherTask = false;
+                    for (TaskRecord survivingTask : newTacks.values()) {
+                        if (survivingTask.userId == removedTask.userId) {
+                            synchronized (survivingTask.activities) {
+                                for (ActivityRecord ar : survivingTask.activities) {
+                                    if (ar != null && ar.info != null && pkg.equals(ar.info.packageName)) {
+                                        stillActiveInAnotherTask = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (stillActiveInAnotherTask) break;
+                    }
+                    if (!stillActiveInAnotherTask) {
+                        Slog.i(TAG, "Stopping swiped guest package: " + pkg + " for user " + removedTask.userId);
+                        try {
+                            BProcessManagerService.get().killPackageAsUser(pkg, removedTask.userId);
+                        } catch (Throwable t) {
+                            Slog.e(TAG, "Error killing swiped package: " + pkg, t);
+                        }
+                    }
+                }
+            }
+        }
+
         mTasks.clear();
         mTasks.putAll(newTacks);
     }

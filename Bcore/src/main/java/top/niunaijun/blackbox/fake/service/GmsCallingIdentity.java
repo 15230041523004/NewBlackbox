@@ -8,12 +8,15 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.RemoteException;
+import android.os.SystemClock;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import black.android.app.BRIServiceConnectionO;
 import top.niunaijun.blackbox.BlackBoxCore;
@@ -38,15 +41,32 @@ public final class GmsCallingIdentity {
     private GmsCallingIdentity() {
     }
 
+    private static final String GMS_PKG = "com.google.android.gms";
+    private static final String VENDING_PKG = "com.android.vending";
+    private static final String PLAY_CORE_PKG = "com.google.android.play.core.";
+    private static final String BROKER_DESCRIPTOR = "com.google.android.gms.common.internal.IGmsServiceBroker";
+    private static final String CALLBACKS_DESCRIPTOR = "com.google.android.gms.common.internal.IGmsCallbacks";
+
     public static boolean isGms(Intent intent) {
         if (intent == null) return false;
         ComponentName component = intent.getComponent();
-        if (component != null && "com.google.android.gms".equals(component.getPackageName())) {
+        if (component != null && isTargetPackage(component.getPackageName())) {
             return true;
         }
-        if ("com.google.android.gms".equals(intent.getPackage())) return true;
+        if (isTargetPackage(intent.getPackage())) return true;
         String action = intent.getAction();
-        return action != null && action.startsWith("com.google.android.gms");
+        return action != null && (action.startsWith(GMS_PKG) || action.startsWith(VENDING_PKG));
+    }
+
+    private static boolean isTargetPackage(String pkg) {
+        return GMS_PKG.equals(pkg) || VENDING_PKG.equals(pkg);
+    }
+
+    private static boolean isTargetDescriptor(String descriptor) {
+        return descriptor != null
+                && (descriptor.contains(GMS_PKG)
+                || descriptor.contains(VENDING_PKG)
+                || descriptor.contains(PLAY_CORE_PKG));
     }
 
     /**
@@ -137,9 +157,40 @@ public final class GmsCallingIdentity {
         }
     }
 
-    public static IServiceConnection wrap(IServiceConnection base) {
+    private static final Map<IBinder, Connection> sGmsConnections = new ConcurrentHashMap<>();
+
+    public static IServiceConnection wrap(final IServiceConnection base) {
         if (base == null) return null;
-        return new Connection(base);
+        final IBinder binder = base.asBinder();
+        Connection conn = sGmsConnections.get(binder);
+        if (conn == null) {
+            conn = new Connection(base);
+            try {
+                binder.linkToDeath(new IBinder.DeathRecipient() {
+                    @Override
+                    public void binderDied() {
+                        sGmsConnections.remove(binder);
+                        try {
+                            binder.unlinkToDeath(this, 0);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, 0);
+            } catch (RemoteException ignored) {
+            }
+            sGmsConnections.put(binder, conn);
+        }
+        return conn;
+    }
+
+    public static IServiceConnection getDelegate(IBinder binder) {
+        if (binder == null) return null;
+        return sGmsConnections.get(binder);
+    }
+
+    public static IServiceConnection removeDelegate(IBinder binder) {
+        if (binder == null) return null;
+        return sGmsConnections.remove(binder);
     }
 
     private static final class Connection extends IServiceConnection.Stub {
@@ -169,8 +220,8 @@ public final class GmsCallingIdentity {
             if (service != null) {
                 try {
                     String descriptor = service.getInterfaceDescriptor();
-                    if (descriptor != null && descriptor.contains("com.google.android.gms")) {
-                        delivered = new BrokerBinder(service);
+                    if (isTargetDescriptor(descriptor)) {
+                        delivered = new BrokerBinder(service, BROKER_DESCRIPTOR.equals(descriptor));
                         Slog.d(TAG, "wrapping " + descriptor);
                     }
                 } catch (RemoteException ignored) {
@@ -190,9 +241,11 @@ public final class GmsCallingIdentity {
 
     private static final class BrokerBinder extends Binder {
         private final IBinder remote;
+        private final boolean isBroker;
 
-        BrokerBinder(IBinder remote) {
+        BrokerBinder(IBinder remote, boolean isBroker) {
             this.remote = remote;
+            this.isBroker = isBroker;
         }
 
         @Override
@@ -206,50 +259,180 @@ public final class GmsCallingIdentity {
 
         @Override
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-            Parcel rewritten = rewrite(data);
+            String desc = getInterfaceDescriptor();
+            long t0 = SystemClock.uptimeMillis();
+            Parcel cbWrapped = (isBroker && code == 46) ? wrapBrokerCallbacks(data) : null;
+            Parcel source = cbWrapped != null ? cbWrapped : data;
+            Parcel rewritten = (isBroker && code == 46) ? rewrite(source, isBroker, desc) : null;
+            Slog.d(TAG, "tx begin desc=" + desc + " code=" + code + " broker=" + isBroker + " flags=" + flags + " rw=" + (rewritten != null));
             try {
-                boolean result = remote.transact(code, rewritten != null ? rewritten : data, reply, flags);
+                boolean result = remote.transact(code, rewritten != null ? rewritten : source, reply, flags);
                 wrapReplyBinders(reply);
+                Slog.d(TAG, "tx end desc=" + desc + " code=" + code + " ms=" + (SystemClock.uptimeMillis() - t0) + " ok=" + result);
                 return result;
             } finally {
                 if (rewritten != null) rewritten.recycle();
+                if (cbWrapped != null) cbWrapped.recycle();
             }
         }
     }
 
-    private static Parcel rewrite(Parcel source) {
+    /**
+     * IGmsServiceBroker.getService(IGmsCallbacks, GetServiceRequest) delivers the real
+     * service IBinder asynchronously through IGmsCallbacks.onPostInitComplete. Wrap that
+     * callback so the returned service binder (e.g. OwServ, Wallet, Pay) is also proxied.
+     */
+    private static Parcel wrapBrokerCallbacks(Parcel source) {
+        if (source == null) return null;
+        int start = source.dataPosition();
+        try {
+            source.setDataPosition(0);
+            source.enforceInterface(BROKER_DESCRIPTOR);
+            int binderStart = source.dataPosition();
+            IBinder cb = source.readStrongBinder();
+            int afterBinder = source.dataPosition();
+            if (cb == null || cb instanceof GmsCallbacksProxy) {
+                return null;
+            }
+            String desc = null;
+            try {
+                desc = cb.getInterfaceDescriptor();
+            } catch (RemoteException ignored) {
+            }
+            if (!CALLBACKS_DESCRIPTOR.equals(desc)) {
+                return null;
+            }
+            Parcel out = Parcel.obtain();
+            out.appendFrom(source, 0, binderStart);
+            out.writeStrongBinder(new GmsCallbacksProxy(cb));
+            if (afterBinder < source.dataSize()) {
+                out.appendFrom(source, afterBinder, source.dataSize() - afterBinder);
+            }
+            out.setDataPosition(0);
+            Slog.d(TAG, "wrapped IGmsCallbacks in broker call");
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try {
+                source.setDataPosition(start);
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private static final class GmsCallbacksProxy extends Binder {
+        private final IBinder target;
+
+        GmsCallbacksProxy(IBinder target) {
+            this.target = target;
+        }
+
+        @Override
+        public String getInterfaceDescriptor() {
+            try {
+                return target.getInterfaceDescriptor();
+            } catch (RemoteException e) {
+                return CALLBACKS_DESCRIPTOR;
+            }
+        }
+
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+            // 1 = onPostInitComplete(int, IBinder, Bundle)
+            // 3 = onPostInitCompleteWithConnectionInfo(int, IBinder, ConnectionInfo)
+            if (code == 1 || code == 3) {
+                Parcel wrapped = wrapCallbackServiceBinder(data);
+                if (wrapped != null) {
+                    try {
+                        Slog.d(TAG, "cb tx code=" + code + " wrapped=true");
+                        return target.transact(code, wrapped, reply, flags);
+                    } finally {
+                        wrapped.recycle();
+                    }
+                }
+            }
+            Slog.d(TAG, "cb tx code=" + code + " wrapped=false target=" + getInterfaceDescriptor());
+            return target.transact(code, data, reply, flags);
+        }
+
+        private static Parcel wrapCallbackServiceBinder(Parcel source) {
+            int start = source.dataPosition();
+            try {
+                source.setDataPosition(0);
+                source.enforceInterface(CALLBACKS_DESCRIPTOR);
+                source.readInt(); // statusCode
+                int binderStart = source.dataPosition();
+                IBinder service = source.readStrongBinder();
+                int afterBinder = source.dataPosition();
+                if (service == null || service instanceof BrokerBinder) {
+                    return null;
+                }
+                Parcel out = Parcel.obtain();
+                out.appendFrom(source, 0, binderStart);
+                String serviceDesc = null;
+                try {
+                    serviceDesc = service.getInterfaceDescriptor();
+                } catch (RemoteException ignored) {
+                }
+                out.writeStrongBinder(new BrokerBinder(service, BROKER_DESCRIPTOR.equals(serviceDesc)));
+                if (afterBinder < source.dataSize()) {
+                    out.appendFrom(source, afterBinder, source.dataSize() - afterBinder);
+                }
+                out.setDataPosition(0);
+                Slog.d(TAG, "wrapped service binder from IGmsCallbacks desc=" + serviceDesc);
+                return out;
+            } catch (Throwable e) {
+                Slog.w(TAG, "wrapCallbackServiceBinder failed: " + e.getMessage());
+                return null;
+            } finally {
+                try {
+                    source.setDataPosition(start);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+    }
+
+    private static Parcel rewrite(Parcel source, boolean isBroker, String desc) {
+        if (!isBroker || !BROKER_DESCRIPTOR.equals(desc)) return null;
         String guest = BActivityThread.getAppPackageName();
         String host = BlackBoxCore.getHostPkg();
         if (guest == null || host == null || guest.equals(host)) return null;
         int start = source.dataPosition();
         try {
-            int header = findSafeParcelHeader(source);
-            if (header < 0) {
-                source.setDataPosition(start);
-                Parcel spliced = splicePackageString(source, guest, host);
-                if (spliced != null) {
-                    Slog.d(TAG, "calling package " + guest + " -> " + host);
-                    return spliced;
+            if (isBroker && BROKER_DESCRIPTOR.equals(desc)) {
+                int header = findSafeParcelHeader(source);
+                if (header >= 0) {
+                    try {
+                        android.app.Application app = BActivityThread.getApplication();
+                        ClassLoader loader = app != null ? app.getClassLoader() : GmsCallingIdentity.class.getClassLoader();
+                        Class<?> type = loader.loadClass("com.google.android.gms.common.internal.GetServiceRequest");
+                        Parcelable.Creator<?> creator = (Parcelable.Creator<?>) type.getField("CREATOR").get(null);
+                        source.setDataPosition(header);
+                        Object request = creator.createFromParcel(source);
+                        if (replacePackage(request, guest, host)) {
+                            Parcel out = Parcel.obtain();
+                            out.appendFrom(source, 0, header);
+                            ((Parcelable) request).writeToParcel(out, 0);
+                            out.setDataPosition(0);
+                            Slog.d(TAG, "calling package " + guest + " -> " + host + " (GetServiceRequest desc=" + desc + ")");
+                            return out;
+                        }
+                    } catch (Throwable e) {
+                        Slog.w(TAG, "GetServiceRequest rewrite failed: " + e.getMessage());
+                    }
+                } else {
+                    Slog.w(TAG, "GetServiceRequest header not found");
                 }
-                Slog.w(TAG, "GetServiceRequest header not found");
-                return null;
             }
-            ClassLoader loader = BActivityThread.getApplication().getClassLoader();
-            Class<?> type = loader.loadClass("com.google.android.gms.common.internal.GetServiceRequest");
-            Parcelable.Creator<?> creator = (Parcelable.Creator<?>) type.getField("CREATOR").get(null);
-            source.setDataPosition(header);
-            Object request = creator.createFromParcel(source);
-            if (!replacePackage(request, guest, host)) {
-                source.setDataPosition(start);
-                Slog.w(TAG, "package field not found on " + request.getClass().getName());
-                return null;
+            source.setDataPosition(start);
+            Parcel spliced = splicePackageString(source, guest, host);
+            if (spliced != null) {
+                Slog.d(TAG, "calling package " + guest + " -> " + host + " (spliced desc=" + desc + ")");
+                return spliced;
             }
-            Parcel out = Parcel.obtain();
-            out.appendFrom(source, 0, header);
-            ((Parcelable) request).writeToParcel(out, 0);
-            out.setDataPosition(0);
-            Slog.d(TAG, "calling package " + guest + " -> " + host);
-            return out;
+            return null;
         } catch (Throwable e) {
             Slog.w(TAG, "rewrite failed: " + e.getClass().getSimpleName() + " " + e.getMessage());
             try {
@@ -432,8 +615,8 @@ public final class GmsCallingIdentity {
                     descriptor = binder.getInterfaceDescriptor();
                 } catch (RemoteException ignored) {
                 }
-                if (descriptor != null && descriptor.contains("com.google.android.gms")) {
-                    binders[i] = new BrokerBinder(binder);
+                if (isTargetDescriptor(descriptor)) {
+                    binders[i] = new BrokerBinder(binder, BROKER_DESCRIPTOR.equals(descriptor));
                     Slog.d(TAG, "wrap reply " + descriptor);
                 }
             }

@@ -28,6 +28,24 @@ import static android.content.pm.PackageManager.GET_META_DATA;
 public class ActivityManagerCommonProxy {
     public static final String TAG = "CommonStub";
 
+    public static boolean isProcessPhoenix(Intent intent) {
+        if (intent == null) return false;
+        ComponentName cn = intent.getComponent();
+        if (cn != null) {
+            String cls = cn.getClassName();
+            if (cls != null && cls.contains("ProcessPhoenix")) {
+                return true;
+            }
+        }
+        try {
+            if (intent.hasExtra("phoenix_restart_intents") || intent.hasExtra("phoenix_main_process_pid")) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     @ProxyMethod("startActivity")
     public static class StartActivity extends MethodHook {
         @Override
@@ -36,6 +54,10 @@ public class ActivityManagerCommonProxy {
             Intent intent = getIntent(args);
             Slog.d(TAG, "Hook in : " + intent);
             assert intent != null;
+            if (isProcessPhoenix(intent)) {
+                Slog.w(TAG, "Blocked ProcessPhoenix restart attempt: " + intent);
+                return 0;
+            }
             
             
             if (intent.getParcelableExtra("_B_|_target_") != null) {

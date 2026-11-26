@@ -33,6 +33,19 @@ import top.niunaijun.blackbox.utils.AttributionSourceUtils;
 @ScanClass(VpnCommonProxy.class)
 public class IConnectivityManagerProxy extends BinderInvocationStub {
     public static final String TAG = "IConnectivityManagerProxy";
+    private static final ThreadLocal<Boolean> IN_HOST_FALLBACK = new ThreadLocal<>();
+
+    private static boolean enterHostFallback() {
+        if (Boolean.TRUE.equals(IN_HOST_FALLBACK.get())) {
+            return false;
+        }
+        IN_HOST_FALLBACK.set(Boolean.TRUE);
+        return true;
+    }
+
+    private static void exitHostFallback() {
+        IN_HOST_FALLBACK.remove();
+    }
 
     public IConnectivityManagerProxy() {
         super(BRServiceManager.get().getService(Context.CONNECTIVITY_SERVICE));
@@ -252,28 +265,32 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
 
     
     public static Object createLinkProperties() {
-        try {
-            ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null) {
-                Network activeNet = cm.getActiveNetwork();
-                if (activeNet != null) {
-                    LinkProperties lp = cm.getLinkProperties(activeNet);
-                    if (lp != null && lp.getLinkAddresses() != null && !lp.getLinkAddresses().isEmpty()) {
-                        return lp;
-                    }
-                }
-                Network[] allNetworks = cm.getAllNetworks();
-                if (allNetworks != null) {
-                    for (Network net : allNetworks) {
-                        LinkProperties lp = cm.getLinkProperties(net);
+        if (enterHostFallback()) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    Network activeNet = cm.getActiveNetwork();
+                    if (activeNet != null) {
+                        LinkProperties lp = cm.getLinkProperties(activeNet);
                         if (lp != null && lp.getLinkAddresses() != null && !lp.getLinkAddresses().isEmpty()) {
                             return lp;
                         }
                     }
+                    Network[] allNetworks = cm.getAllNetworks();
+                    if (allNetworks != null) {
+                        for (Network net : allNetworks) {
+                            LinkProperties lp = cm.getLinkProperties(net);
+                            if (lp != null && lp.getLinkAddresses() != null && !lp.getLinkAddresses().isEmpty()) {
+                                return lp;
+                            }
+                        }
+                    }
                 }
+            } catch (Throwable t) {
+                Slog.w(TAG, "Failed to get host LinkProperties: " + t.getMessage());
+            } finally {
+                exitHostFallback();
             }
-        } catch (Throwable t) {
-            Slog.w(TAG, "Failed to get host LinkProperties: " + t.getMessage());
         }
 
         try {
@@ -446,20 +463,20 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
             } catch (Exception ignored) {
             }
 
-            try {
-                ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (cm != null) {
-                    Network[] networks = cm.getAllNetworks();
-                    if (networks != null && networks.length > 0) {
-                        return networks;
+            if (enterHostFallback()) {
+                try {
+                    ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+                    if (cm != null) {
+                        Network active = cm.getActiveNetwork();
+                        if (active != null) {
+                            return new Network[]{active};
+                        }
                     }
-                    Network active = cm.getActiveNetwork();
-                    if (active != null) {
-                        return new Network[]{active};
-                    }
+                } catch (Throwable t) {
+                    Slog.w(TAG, "Failed to get networks from host ConnectivityManager", t);
+                } finally {
+                    exitHostFallback();
                 }
-            } catch (Throwable t) {
-                Slog.w(TAG, "Failed to get networks from host ConnectivityManager", t);
             }
             return new Network[0];
         }
@@ -481,7 +498,7 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                 } catch (Exception ignored) {
                 }
 
-                if (args != null && args.length > 0 && args[0] instanceof Network) {
+                if (args != null && args.length > 0 && args[0] instanceof Network && enterHostFallback()) {
                     try {
                         ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
                         if (cm != null) {
@@ -491,6 +508,8 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                             }
                         }
                     } catch (Throwable ignored) {
+                    } finally {
+                        exitHostFallback();
                     }
                 }
 
@@ -520,15 +539,19 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                 }
             } catch (Throwable ignored) {
             }
-            try {
-                ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (cm != null) {
-                    Network net = cm.getActiveNetwork();
-                    if (net != null) {
-                        return net;
+            if (enterHostFallback()) {
+                try {
+                    ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+                    if (cm != null) {
+                        Network net = cm.getActiveNetwork();
+                        if (net != null) {
+                            return net;
+                        }
                     }
+                } catch (Throwable ignored) {
+                } finally {
+                    exitHostFallback();
                 }
-            } catch (Throwable ignored) {
             }
             return null;
         }
@@ -577,7 +600,7 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                         }
                     }
 
-                    if (args != null && args.length > 0 && args[0] instanceof Network) {
+                    if (args != null && args.length > 0 && args[0] instanceof Network && enterHostFallback()) {
                         try {
                             ConnectivityManager cm = (ConnectivityManager) BlackBoxCore.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
                             if (cm != null) {
@@ -587,6 +610,8 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                                 }
                             }
                         } catch (Throwable ignored) {
+                        } finally {
+                            exitHostFallback();
                         }
                     }
 

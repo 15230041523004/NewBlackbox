@@ -189,6 +189,10 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
         ProxyActivityRecord stubRecord = ProxyActivityRecord.create(intent);
         ActivityInfo activityInfo = stubRecord.mActivityInfo;
         if (activityInfo != null) {
+            if (activityInfo.name != null && activityInfo.name.contains("ProcessPhoenix")) {
+                Log.w(TAG, "HCallbackProxy: dropping ProcessPhoenix activity launch");
+                return false;
+            }
             if (BActivityThread.getAppConfig() == null) {
                 BlackBoxCore.getBActivityManager().restartProcess(activityInfo.packageName, activityInfo.processName, stubRecord.mUserId);
 

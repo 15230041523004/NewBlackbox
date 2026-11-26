@@ -263,6 +263,9 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             String resolvedType = (String) args[2];
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, BActivityThread.getUserId());
             if (resolveInfo == null) {
+                if (intent != null && (GmsCallingIdentity.isGms(intent) || String.valueOf(intent.getAction()).contains("c2dm") || String.valueOf(intent.getAction()).contains("gms"))) {
+                    Slog.d(TAG, "StartService host intent=" + intent + " pkg=" + intent.getPackage() + " comp=" + intent.getComponent());
+                }
                 return method.invoke(who, args);
             }
 
@@ -431,18 +434,54 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 }
             }
             if (GmsCallingIdentity.isGms(intent) && connection != null) {
+                Slog.d(TAG, "BindService GMS intent=" + intent + " pkg=" + intent.getPackage() + " comp=" + intent.getComponent());
                 IServiceConnection proxy = GmsCallingIdentity.wrap(connection);
                 args[4] = proxy;
-                if (callingPackageIndex >= 0 && callingPackageIndex < args.length
-                        && args[callingPackageIndex] instanceof String) {
-                    args[callingPackageIndex] = BlackBoxCore.getHostPkg();
-                }
+                rewriteBindCallingPackage(method, args, callingPackageIndex);
                 return method.invoke(who, args);
             }
+            rewriteBindCallingPackage(method, args, callingPackageIndex);
             return method.invoke(who, args);
         } catch (Exception e) {
             Slog.e(TAG, "BindServiceCommon: Unexpected error", e);
+            rewriteBindCallingPackage(method, args, callingPackageIndex);
             return method.invoke(who, args);
+        }
+    }
+
+    private static void rewriteBindCallingPackage(Method method, Object[] args, int fallbackIndex) {
+        if (args == null) {
+            return;
+        }
+        String hostPkg = BlackBoxCore.getHostPkg();
+        if (hostPkg == null) {
+            return;
+        }
+        Class<?>[] paramTypes = method != null ? method.getParameterTypes() : null;
+        if (paramTypes != null && paramTypes.length == args.length) {
+            int lastStringIndex = -1;
+            for (int i = paramTypes.length - 1; i >= 5; i--) {
+                if (paramTypes[i] == String.class) {
+                    if (lastStringIndex == -1) {
+                        lastStringIndex = i;
+                    }
+                    if (args[i] instanceof String && MethodParameterUtils.isAppPkg((String) args[i])) {
+                        args[i] = hostPkg;
+                    }
+                }
+            }
+            if (lastStringIndex >= 5 && args[lastStringIndex] instanceof String) {
+                String value = (String) args[lastStringIndex];
+                if (!hostPkg.equals(value) && MethodParameterUtils.isAppPkg(value)) {
+                    args[lastStringIndex] = hostPkg;
+                }
+            }
+        }
+        if (fallbackIndex >= 5 && fallbackIndex < args.length && args[fallbackIndex] instanceof String) {
+            String value = (String) args[fallbackIndex];
+            if (MethodParameterUtils.isAppPkg(value)) {
+                args[fallbackIndex] = hostPkg;
+            }
         }
     }
 
@@ -509,10 +548,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             if (iServiceConnection == null) {
                 return method.invoke(who, args);
             }
-            BlackBoxCore.getBActivityManager().unbindService(iServiceConnection.asBinder(), BActivityThread.getUserId());
-            ServiceConnectionDelegate delegate = ServiceConnectionDelegate.getDelegate(iServiceConnection.asBinder());
+            IBinder binder = iServiceConnection.asBinder();
+            BlackBoxCore.getBActivityManager().unbindService(binder, BActivityThread.getUserId());
+            ServiceConnectionDelegate delegate = ServiceConnectionDelegate.getDelegate(binder);
             if (delegate != null) {
                 args[0] = delegate;
+            } else {
+                IServiceConnection gmsDelegate = GmsCallingIdentity.getDelegate(binder);
+                if (gmsDelegate != null) {
+                    args[0] = gmsDelegate;
+                    GmsCallingIdentity.removeDelegate(binder);
+                }
             }
             return method.invoke(who, args);
         }
@@ -630,6 +676,8 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());
                 ProxyBroadcastRecord.saveStub(proxyIntent, intent, BActivityThread.getUserId());
                 args[intentIndex] = proxyIntent;
+            } else if (intent != null && (GmsCallingIdentity.isGms(intent) || String.valueOf(intent.getAction()).contains("c2dm") || String.valueOf(intent.getAction()).contains("gms"))) {
+                Slog.d(TAG, "BroadcastIntent GMS intent=" + intent + " pkg=" + intent.getPackage() + " comp=" + intent.getComponent());
             }
             
             for (int i = 0; i < args.length; i++) {
