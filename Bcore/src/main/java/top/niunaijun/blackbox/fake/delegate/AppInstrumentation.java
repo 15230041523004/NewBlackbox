@@ -9,8 +9,11 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.os.PersistableBundle;
+import android.os.TestLooperManager;
 import android.util.Log;
 
 import java.lang.reflect.Field;
@@ -48,6 +51,62 @@ public final class AppInstrumentation extends BaseInstrumentationDelegate implem
     public AppInstrumentation() {
     }
 
+    public boolean isInstrumenting() {
+        if (mBaseInstrumentation != null && mBaseInstrumentation != this) {
+            try {
+                Object value = Instrumentation.class
+                    .getMethod("isInstrumenting")
+                    .invoke(mBaseInstrumentation);
+                return Boolean.TRUE.equals(value);
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+        return instrumentationContext(this) != null;
+    }
+
+    @Override
+    public TestLooperManager acquireLooperManager(Looper looper) {
+        if (Build.VERSION.SDK_INT >= 26 && mBaseInstrumentation != null && mBaseInstrumentation != this) {
+            return mBaseInstrumentation.acquireLooperManager(looper);
+        }
+        return super.acquireLooperManager(looper);
+    }
+
+    private static Object instrumentationContext(Instrumentation instrumentation) {
+        try {
+            Field context = Instrumentation.class.getDeclaredField("mInstrContext");
+            context.setAccessible(true);
+            return context.get(instrumentation);
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
+    }
+
+    private void adoptInstrumentationState(Instrumentation base) {
+        if (base == null || base == this) {
+            return;
+        }
+        String[] names = {
+            "mThread",
+            "mMessageQueue",
+            "mInstrContext",
+            "mAppContext",
+            "mComponent",
+            "mWatcher",
+            "mUiAutomationConnection",
+            "mUiAutomation",
+            "mMainHandler"
+        };
+        for (String name : names) {
+            try {
+                Field field = Instrumentation.class.getDeclaredField(name);
+                field.setAccessible(true);
+                field.set(this, field.get(base));
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+    }
+
     @Override
     public void injectHook() {
         try {
@@ -55,6 +114,7 @@ public final class AppInstrumentation extends BaseInstrumentationDelegate implem
             if (mInstrumentation == this || checkInstrumentation(mInstrumentation))
                 return;
             mBaseInstrumentation = (Instrumentation) mInstrumentation;
+            adoptInstrumentationState(mBaseInstrumentation);
             BRActivityThread.get(BlackBoxCore.mainThread())._set_mInstrumentation(this);
         } catch (Exception e) {
             e.printStackTrace();
