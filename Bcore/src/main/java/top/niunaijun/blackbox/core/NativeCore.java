@@ -30,8 +30,14 @@ public class NativeCore {
     public static native void init(int apiLevel);
     public static native void setHideAdb(boolean enabled);
     public static native void updateSpoofedProperty(String key, String value);
+    public static native void setGuestTunnelDns(boolean enabled);
+    public static native void setGuestResolvPath(String path);
 
     public static native void enableIO();
+    public static native boolean resolvHooksReady();
+    public static native void setResolvGuardOverlay(String path);
+    public static native boolean installResolvFileGuard();
+    public static native boolean resolvFileGuardActive();
 
     /** Patches in-process microphone reads. pcm is 16-bit little-endian, already decoded. */
     public static native boolean enableMicTap(String wavPath, byte[] pcm, int sampleRate, int channels,
