@@ -14,6 +14,8 @@ import android.os.RemoteException;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.util.ArrayList;
 import java.util.List;
 
 import top.niunaijun.blackbox.BlackBoxCore;
@@ -29,6 +31,297 @@ public final class GuestNetworkView {
 
     public static boolean isGuest() {
         return BActivityThread.isThreadInit() && BActivityThread.getAppConfig() != null;
+    }
+
+    private static boolean isGuestProcess() {
+        try {
+            if (BlackBoxCore.get().isBlackProcess()) return true;
+        } catch (Throwable ignored) {
+        }
+        return isGuest();
+    }
+
+    public static boolean isTunnelRequired() {
+        boolean guest = isGuestProcess();
+        if (!guest) return false;
+        Boolean knownRequired = queryKnownRequired();
+        boolean stateKnown = knownRequired != null;
+        boolean required = Boolean.TRUE.equals(knownRequired);
+        return GuestDnsAdvertisement.useTunnelDns(guest, stateKnown, required, hooksReady());
+    }
+
+    public static Object resolveTunnelOs(Method method, Object[] args) throws android.system.ErrnoException {
+        if (!isTunnelRequired() || method == null || args == null) return null;
+        String node = null;
+        int family = 0;
+        for (Object arg : args) {
+            if (node == null && arg instanceof String) node = (String) arg;
+            if (arg != null && arg.getClass().getName().endsWith("StructAddrinfo")) {
+                try {
+                    family = arg.getClass().getField("ai_family").getInt(arg);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (node == null || node.isEmpty()) return null;
+        long started = System.nanoTime();
+        String cid = GuestDnsView.newDnsCid();
+        String resolver = GuestDnsAdvertisement.TUNNEL;
+        String route = "tunnel";
+        GuestDnsView.emitDnsEvent(cid, "dns_query", "out", "ok", "-", node, resolver, route, "-");
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object resolved = agent.getMethod("resolveTunnel", String.class, int.class)
+                    .invoke(instance, node, family);
+            if (resolved == null) {
+                if (!isNumericNode(node)) {
+                    GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "fail", GuestDnsView.elapsedMs(started),
+                            node, resolver, route, "fail_closed");
+                    throw new android.system.ErrnoException(method.getName(), android.system.OsConstants.EAGAIN);
+                }
+                GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "ok", GuestDnsView.elapsedMs(started),
+                        node, resolver, route, "-");
+                return null;
+            }
+            String[] addresses = (String[]) resolved;
+            if (addresses.length == 0) {
+                GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "fail", GuestDnsView.elapsedMs(started),
+                        node, resolver, route, "fail_closed");
+                throw new android.system.ErrnoException(method.getName(), android.system.OsConstants.EAGAIN);
+            }
+            java.net.InetAddress[] out = new java.net.InetAddress[addresses.length];
+            for (int i = 0; i < addresses.length; i++) {
+                out[i] = java.net.InetAddress.getByAddress(node, parseAddress(addresses[i]));
+            }
+            GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "ok", GuestDnsView.elapsedMs(started),
+                    node, resolver, route, "-");
+            if ("gethostbyname".equals(method.getName()) || "gethostbyaddr".equals(method.getName())) {
+                return out[0];
+            }
+            return out;
+        } catch (android.system.ErrnoException refused) {
+            throw refused;
+        } catch (Throwable ignored) {
+            GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "fail", GuestDnsView.elapsedMs(started),
+                    node, resolver, route, "fail_closed");
+            throw new android.system.ErrnoException(method.getName(), android.system.OsConstants.EAGAIN);
+        }
+    }
+
+    public static java.net.InetAddress[] resolveTunnelHost(String node, int family)
+            throws android.system.ErrnoException {
+        if (!isTunnelRequired() || node == null || node.isEmpty()) return null;
+        long started = System.nanoTime();
+        String cid = GuestDnsView.newDnsCid();
+        String resolver = GuestDnsAdvertisement.TUNNEL;
+        String route = "tunnel";
+        GuestDnsView.emitDnsEvent(cid, "dns_query", "out", "ok", "-", node, resolver, route, "-");
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object resolved = agent.getMethod("resolveTunnel", String.class, int.class)
+                    .invoke(instance, node, family);
+            if (resolved == null) {
+                if (!isNumericNode(node)) {
+                    GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "fail", GuestDnsView.elapsedMs(started),
+                            node, resolver, route, "fail_closed");
+                    throw new android.system.ErrnoException("android_getaddrinfo",
+                            android.system.OsConstants.EAGAIN);
+                }
+                GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "ok", GuestDnsView.elapsedMs(started),
+                        node, resolver, route, "-");
+                return null;
+            }
+            String[] addresses = (String[]) resolved;
+            if (addresses.length == 0) {
+                GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "fail", GuestDnsView.elapsedMs(started),
+                        node, resolver, route, "fail_closed");
+                throw new android.system.ErrnoException("android_getaddrinfo",
+                        android.system.OsConstants.EAGAIN);
+            }
+            java.net.InetAddress[] out = new java.net.InetAddress[addresses.length];
+            for (int i = 0; i < addresses.length; i++) {
+                out[i] = java.net.InetAddress.getByAddress(node, parseAddress(addresses[i]));
+            }
+            GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "ok", GuestDnsView.elapsedMs(started),
+                    node, resolver, route, "-");
+            return out;
+        } catch (android.system.ErrnoException refused) {
+            throw refused;
+        } catch (Throwable ignored) {
+            GuestDnsView.emitDnsEvent(cid, "dns_reply", "in", "fail", GuestDnsView.elapsedMs(started),
+                    node, resolver, route, "fail_closed");
+            throw new android.system.ErrnoException("android_getaddrinfo",
+                    android.system.OsConstants.EAGAIN);
+        }
+    }
+
+    private static boolean isNumericNode(String node) {
+        if (node == null || node.isEmpty()) return false;
+        if (node.indexOf(':') >= 0) return true;
+        String[] parts = node.split("\\.");
+        if (parts.length != 4) return false;
+        for (int i = 0; i < 4; i++) {
+            try {
+                int value = Integer.parseInt(parts[i]);
+                if (value < 0 || value > 255) return false;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static byte[] parseAddress(String address) throws java.net.UnknownHostException {
+        if (address.indexOf(':') >= 0) {
+            return java.net.InetAddress.getByName(address).getAddress();
+        }
+        String[] parts = address.split("\\.");
+        if (parts.length != 4) throw new java.net.UnknownHostException(address);
+        byte[] out = new byte[4];
+        for (int i = 0; i < 4; i++) out[i] = (byte) Integer.parseInt(parts[i]);
+        return out;
+    }
+
+    public static boolean mustRefuseUnhookedLookups() {
+        if (!isGuestProcess()) return false;
+        if (GuestDnsView.mustRefuseResolverLookups()) return true;
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object refuse = agent.getMethod("mustRefuseUnhookedLookups").invoke(instance);
+            if (Boolean.TRUE.equals(refuse)) return true;
+            if (Boolean.FALSE.equals(refuse)) return false;
+        } catch (Throwable ignored) {
+        }
+        return isTunnelRequired() && !hooksReady();
+    }
+
+    private static boolean hooksReady() {
+        try {
+            Class<?> bootstrap = Class.forName("com.blacktwin.network.runtime.NetHookBootstrap");
+            Object instance = bootstrap.getField("INSTANCE").get(null);
+            Object ready = bootstrap.getMethod("hooksInstalled").invoke(instance);
+            if (ready instanceof Boolean) return (Boolean) ready;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object ready = agent.getMethod("hooksReady").invoke(instance);
+            if (ready instanceof Boolean) return (Boolean) ready;
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static Boolean queryKnownRequired() {
+        int profileId = BActivityThread.getUserId();
+        String packageName = BActivityThread.getAppPackageName();
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object advertise = agent.getMethod("advertiseTunnelDns", int.class, String.class)
+                    .invoke(instance, profileId, packageName == null ? "" : packageName);
+            if (Boolean.TRUE.equals(advertise)) return Boolean.TRUE;
+            if (Boolean.FALSE.equals(advertise)) return Boolean.FALSE;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object required = agent.getMethod("isTunnelRequired").invoke(instance);
+            if (Boolean.TRUE.equals(required)) return Boolean.TRUE;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> bootstrap = Class.forName("com.blacktwin.network.runtime.NetHookBootstrap");
+            Object instance = bootstrap.getField("INSTANCE").get(null);
+            Object required = bootstrap.getMethod("gatewayRequired").invoke(instance);
+            if (Boolean.TRUE.equals(required)) return Boolean.TRUE;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> agent = Class.forName("com.blacktwin.network.runtime.GuestNetworkAgent");
+            Object instance = agent.getField("INSTANCE").get(null);
+            Object refuse = agent.getMethod("mustRefuseUnhookedLookups").invoke(instance);
+            if (Boolean.TRUE.equals(refuse)) return Boolean.TRUE;
+        } catch (Throwable ignored) {
+        }
+        Boolean broker = queryBrokerRequired(profileId, packageName);
+        if (broker != null) return broker;
+        return null;
+    }
+
+    private static Boolean queryBrokerRequired(int profileId, String packageName) {
+        if (profileId < 0 || packageName == null || packageName.isEmpty()) return null;
+        try {
+            Class<?> broker = Class.forName("com.blacktwin.network.runtime.GuestTunnelBroker");
+            Object instance = broker.getField("INSTANCE").get(null);
+            Object reply = broker.getMethod("request", int.class, String.class)
+                    .invoke(instance, profileId, packageName);
+            if (reply == null) return null;
+            boolean selected = Boolean.TRUE.equals(reply.getClass().getMethod("getSelected").invoke(reply));
+            boolean required = Boolean.TRUE.equals(reply.getClass().getMethod("getRequired").invoke(reply));
+            Object assignment = reply.getClass().getMethod("getAssignment").invoke(reply);
+            if (!selected && !required && assignment == null) return Boolean.FALSE;
+            return Boolean.TRUE;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static List<InetAddress> advertisedDnsServers() {
+        List<InetAddress> servers = new ArrayList<>();
+        for (String host : GuestDnsAdvertisement.servers(isTunnelRequired())) {
+            try {
+                servers.add(InetAddress.getByName(host));
+            } catch (Throwable ignored) {
+            }
+        }
+        return servers;
+    }
+
+    public static LinkProperties advertiseDns(LinkProperties source) {
+        if (source == null || !isTunnelRequired()) return source;
+        LinkProperties copy = cloneLinkProperties(source);
+        try {
+            copy.setDnsServers(advertisedDnsServers());
+        } catch (Throwable first) {
+            try {
+                Method setDnsServers = LinkProperties.class.getMethod("setDnsServers", java.util.Collection.class);
+                setDnsServers.invoke(copy, advertisedDnsServers());
+            } catch (Throwable ignored) {
+                Slog.w(TAG, "cannot advertise tunnel DNS: " + ignored.getMessage());
+            }
+        }
+        try {
+            Method setPrivateDns = LinkProperties.class.getMethod("setPrivateDnsServerName", String.class);
+            setPrivateDns.invoke(copy, new Object[] { null });
+        } catch (Throwable ignored) {
+        }
+        return copy;
+    }
+
+    private static LinkProperties cloneLinkProperties(LinkProperties source) {
+        LinkProperties copy = new LinkProperties();
+        copy.setInterfaceName(source.getInterfaceName());
+        copy.setLinkAddresses(source.getLinkAddresses());
+        for (android.net.RouteInfo route : source.getRoutes()) {
+            copy.addRoute(route);
+        }
+        copy.setDnsServers(source.getDnsServers());
+        copy.setDomains(source.getDomains());
+        copy.setMtu(source.getMtu());
+        copy.setHttpProxy(source.getHttpProxy());
+        if (source.getDhcpServerAddress() != null) {
+            copy.setDhcpServerAddress(source.getDhcpServerAddress());
+        }
+        if (source.getNat64Prefix() != null) {
+            copy.setNat64Prefix(source.getNat64Prefix());
+        }
+        return copy;
     }
 
     public static boolean isTunnel(String name) {
@@ -208,7 +501,9 @@ public final class GuestNetworkView {
 
     public static Object result(Object service, Object result) {
         if (result instanceof NetworkCapabilities) return capabilities(service, (NetworkCapabilities) result);
-        if (result instanceof LinkProperties) return linkProperties(service, (LinkProperties) result);
+        if (result instanceof LinkProperties) {
+            return advertiseDns(linkProperties(service, (LinkProperties) result));
+        }
         if (result instanceof NetworkInfo && ((NetworkInfo) result).getType() == 17) {
             NetworkInfo original = (NetworkInfo) result;
             NetworkInfo copy = new NetworkInfo(1, 0, "WIFI", "");
