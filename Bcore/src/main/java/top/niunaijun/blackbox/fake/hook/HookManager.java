@@ -13,6 +13,7 @@ import top.niunaijun.blackbox.fake.service.IAccessibilityManagerProxy;
 import top.niunaijun.blackbox.fake.service.IAccountManagerProxy;
 import top.niunaijun.blackbox.fake.service.IClipboardManagerProxy;
 import top.niunaijun.blackbox.fake.service.IBluetoothManagerProxy;
+import top.niunaijun.blackbox.fake.service.IRoleManagerProxy;
 import top.niunaijun.blackbox.fake.service.IActivityClientProxy;
 import top.niunaijun.blackbox.fake.service.IActivityManagerProxy;
 import top.niunaijun.blackbox.fake.service.IActivityTaskManagerProxy;
@@ -209,6 +210,7 @@ public class HookManager {
             
             if (BuildCompat.isQ()) {
                 addInjector(new IActivityTaskManagerProxy());
+                addInjector(new IRoleManagerProxy());
             }
             
             if (BuildCompat.isPie()) {
