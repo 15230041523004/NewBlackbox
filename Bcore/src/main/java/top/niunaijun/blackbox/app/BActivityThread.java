@@ -461,6 +461,11 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
         assert packageContext != null;
         IOCore.get().enableRedirect(packageContext);
+        try {
+            top.niunaijun.blackbox.fake.service.GuestDnsView.install();
+        } catch (Throwable dnsViewError) {
+            Slog.w(TAG, "Guest DNS views were not rewritten: " + dnsViewError.getMessage());
+        }
 
         AppBindData bindData = new AppBindData();
         bindData.appInfo = applicationInfo;

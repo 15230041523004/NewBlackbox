@@ -184,6 +184,18 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("getDataNetworkTypeForSubscriber")
+    public static class GetDataNetworkTypeForSubscriber extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            try {
+                return method.invoke(who, args);
+            } catch (Throwable e) {
+                return 0;
+            }
+        }
+    }
+
     @ProxyMethod("getNeighboringCellInfo")
     public static class GetNeighboringCellInfo extends MethodHook {
         @Override

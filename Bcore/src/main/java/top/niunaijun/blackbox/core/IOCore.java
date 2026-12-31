@@ -52,6 +52,16 @@ public class IOCore {
         NativeCore.addIORule(origPath, redirectPath);
     }
 
+    public void addFileRedirect(String origPath, String redirectPath) {
+        if (TextUtils.isEmpty(origPath) || TextUtils.isEmpty(redirectPath))
+            return;
+        if (redirectPath.equals(mRedirectMap.get(origPath)))
+            return;
+        mTrieTree.add(origPath);
+        mRedirectMap.put(origPath, redirectPath);
+        NativeCore.addIORule(origPath, redirectPath);
+    }
+
     public void addBlackRedirect(String path) {
         if (TextUtils.isEmpty(path))
             return;
@@ -64,9 +74,14 @@ public class IOCore {
         if (path.contains("/blackbox/")) {
             return path;
         }
+        String dnsView = top.niunaijun.blackbox.fake.service.GuestDnsView.redirectResolvConf(path);
+        if (dnsView != null && !dnsView.equals(path)) {
+            return dnsView;
+        }
         // Fast-path: only paths that could match redirect rules need TrieTree search
         if (!path.startsWith("/data/") && !path.startsWith("/storage/") &&
             !path.startsWith("/sdcard/") && !path.startsWith("/proc/") &&
+            !path.startsWith("/etc/") && !path.startsWith("/system/etc/") &&
             !path.startsWith("/system/app/") && !path.startsWith("/sbin/") &&
             !path.startsWith("/system/bin/") && !path.startsWith("/system/xbin/")) {
             return path;

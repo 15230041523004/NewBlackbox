@@ -118,6 +118,17 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
                 break; 
             } catch (Exception e) {
                 Slog.e(TAG, "Unexpected error in startActivity", e);
+                if (retryCount + 1 < maxRetries) {
+                    clearServiceCache();
+                    try {
+                        Thread.sleep(150L * (retryCount + 1));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    retryCount++;
+                    continue;
+                }
                 break;
             }
             retryCount++;

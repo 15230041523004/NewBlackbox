@@ -146,6 +146,13 @@ public class ActivityStack {
         }
 
         
+        if (taskRecord != null && !taskProcessAlive(taskRecord)) {
+            synchronized (mTasks) {
+                mTasks.remove(taskRecord.id);
+            }
+            taskRecord = null;
+        }
+
         if (taskRecord == null || taskRecord.needNewTask()) {
             return startActivityInNewTaskLocked(userId, intent, activityInfo, resultTo, launchModeFlags);
         }
@@ -159,7 +166,8 @@ public class ActivityStack {
 
         boolean startTaskToFront = !notStartToFront
                 && ComponentUtils.intentFilterEquals(taskRecord.rootIntent, intent)
-                && taskRecord.rootIntent.getFlags() == intent.getFlags();
+                && taskRecord.rootIntent.getFlags() == intent.getFlags()
+                && sameExtras(taskRecord.rootIntent, intent);
 
         if (startTaskToFront)
             return 0;
@@ -323,6 +331,12 @@ public class ActivityStack {
                                         IBinder resultTo, String resultWho, int requestCode, int flags,
                                         Bundle options) {
         try {
+            // A negative mask is not a real AMS start-flag set. flags=-1 includes
+            // START_FLAG_ONLY_IF_NEEDED (1<<0) and drops relaunch of a still-live
+            // guest activity that is already at the top of its task.
+            if (flags < 0) {
+                flags = 0;
+            }
             flags &= ~ActivityManagerCompat.START_FLAG_DEBUG;
             flags &= ~ActivityManagerCompat.START_FLAG_NATIVE_DEBUGGING;
             flags &= ~ActivityManagerCompat.START_FLAG_TRACK_ALLOCATION;
@@ -445,6 +459,83 @@ public class ActivityStack {
             }
         }
         return record;
+    }
+
+    private boolean sameExtras(Intent left, Intent right) {
+        android.os.Bundle leftExtras = left == null ? null : left.getExtras();
+        android.os.Bundle rightExtras = right == null ? null : right.getExtras();
+        if (leftExtras == null || leftExtras.isEmpty()) {
+            return rightExtras == null || rightExtras.isEmpty();
+        }
+        if (rightExtras == null || rightExtras.isEmpty()) {
+            return false;
+        }
+        if (leftExtras.size() != rightExtras.size()) {
+            return false;
+        }
+        for (String key : leftExtras.keySet()) {
+            if (!rightExtras.containsKey(key)) {
+                return false;
+            }
+            Object leftValue = leftExtras.get(key);
+            Object rightValue = rightExtras.get(key);
+            if (leftValue == null ? rightValue != null : !leftValue.equals(rightValue)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean processAlive(ProcessRecord process) {
+        if (process == null) {
+            return false;
+        }
+        if (process.bActivityThread != null) {
+            try {
+                if (process.bActivityThread.asBinder().isBinderAlive()) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return process.pid > 0 && new java.io.File("/proc/" + process.pid).exists();
+    }
+
+    private boolean taskProcessAlive(TaskRecord taskRecord) {
+        synchronized (taskRecord.activities) {
+            for (ActivityRecord activity : taskRecord.activities) {
+                // Finished guest activities still own a live process until the
+                // package is actually dead. Skipping them made a normal finish
+                // look like a recents swipe and SIGKILL the guest.
+                if (activity == null || activity.processRecord == null) {
+                    continue;
+                }
+                if (processAlive(activity.processRecord)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean packageProcessAlive(String packageName, int userId) {
+        if (packageName == null) {
+            return false;
+        }
+        try {
+            java.util.List<ProcessRecord> records =
+                    BProcessManagerService.get().getPackageProcessAsUser(packageName, userId);
+            if (records == null) {
+                return false;
+            }
+            for (ProcessRecord process : records) {
+                if (processAlive(process)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private TaskRecord findTaskRecordByTaskAffinityLocked(int userId, String taskAffinity) {
@@ -593,12 +684,25 @@ public class ActivityStack {
                 newTacks.put(next.id, taskRecord);
             }
         }
+        try {
+            List<ActivityManager.RunningTaskInfo> runningTasks = mAms.getRunningTasks(100);
+            if (runningTasks != null) {
+                for (ActivityManager.RunningTaskInfo running : runningTasks) {
+                    currentTaskIds.add(running.id);
+                    TaskRecord taskRecord = mTasks.get(running.id);
+                    if (taskRecord != null) {
+                        newTacks.put(running.id, taskRecord);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
 
         for (Map.Entry<Integer, TaskRecord> entry : mTasks.entrySet()) {
             int taskId = entry.getKey();
             if (!currentTaskIds.contains(taskId)) {
                 TaskRecord removedTask = entry.getValue();
-                Slog.d(TAG, "Task swiped/removed from recents: taskId=" + taskId + ", userId=" + removedTask.userId);
+                boolean unfinishedAlive = taskProcessAlive(removedTask);
                 Set<String> removedPackages = new HashSet<>();
                 synchronized (removedTask.activities) {
                     for (ActivityRecord ar : removedTask.activities) {
@@ -607,6 +711,27 @@ public class ActivityStack {
                         }
                     }
                 }
+                if (removedPackages.isEmpty() && removedTask.rootIntent != null
+                        && removedTask.rootIntent.getComponent() != null) {
+                    removedPackages.add(removedTask.rootIntent.getComponent().getPackageName());
+                }
+                boolean packageAlive = false;
+                for (String pkg : removedPackages) {
+                    if (packageProcessAlive(pkg, removedTask.userId)) {
+                        packageAlive = true;
+                        break;
+                    }
+                }
+                if (!GuestRelaunchPolicy.shouldStopRemovedGuest(unfinishedAlive, packageAlive)) {
+                    // Finished fixture activities drop out of recents while the
+                    // guest process is still running. Keep that process so the
+                    // next host launch can start inspector WebSocket.
+                    if (unfinishedAlive) {
+                        newTacks.put(taskId, removedTask);
+                    }
+                    continue;
+                }
+                Slog.d(TAG, "Task swiped/removed from recents: taskId=" + taskId + ", userId=" + removedTask.userId);
                 for (String pkg : removedPackages) {
                     boolean stillActiveInAnotherTask = false;
                     for (TaskRecord survivingTask : newTacks.values()) {
@@ -621,6 +746,9 @@ public class ActivityStack {
                             }
                         }
                         if (stillActiveInAnotherTask) break;
+                    }
+                    if (!stillActiveInAnotherTask && packageProcessAlive(pkg, removedTask.userId)) {
+                        stillActiveInAnotherTask = true;
                     }
                     if (!stillActiveInAnotherTask) {
                         Slog.i(TAG, "Stopping swiped guest package: " + pkg + " for user " + removedTask.userId);

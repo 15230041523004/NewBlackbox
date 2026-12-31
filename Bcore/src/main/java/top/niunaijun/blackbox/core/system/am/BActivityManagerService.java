@@ -363,7 +363,11 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     public void startActivity(Intent intent, int userId) {
         UserSpace userSpace = getOrCreateSpaceLocked(userId);
         synchronized (userSpace.mStack) {
-            userSpace.mStack.startActivityLocked(userId, intent, null, null, null, -1, -1, null);
+            // Host launches are not startActivityIfNeeded(). flags=-1 sets
+            // START_FLAG_ONLY_IF_NEEDED and, when the previous guest activity is
+            // still alive, AMS returns START_RETURN_INTENT_TO_CALLER without
+            // creating a new instance.
+            userSpace.mStack.startActivityLocked(userId, intent, null, null, null, -1, 0, null);
         }
     }
 

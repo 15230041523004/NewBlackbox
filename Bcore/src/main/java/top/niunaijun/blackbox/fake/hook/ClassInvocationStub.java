@@ -36,6 +36,14 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
         return mBase;
     }
 
+    protected void setBase(Object base) {
+        mBase = base;
+    }
+
+    protected void setProxyInvocation(Object proxyInvocation) {
+        mProxyInvocation = proxyInvocation;
+    }
+
     protected void onlyProxy(boolean o) {
         onlyProxy = o;
     }

@@ -36,6 +36,7 @@ Utils/elf_util.cpp \
 Hook/DexFileHook.cpp \
 Hook/ObbMethodHook.cpp \
 Hook/FileSystemHook.cpp \
+Hook/ResolvFileGuard.cpp \
 Utils/VirtualSpoof.cpp \
 Utils/SpoofAudioHook.cpp \
 Utils/HexDump.cpp \

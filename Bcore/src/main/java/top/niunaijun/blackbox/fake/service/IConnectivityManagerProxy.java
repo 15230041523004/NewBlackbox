@@ -273,7 +273,7 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                     if (activeNet != null) {
                         LinkProperties lp = cm.getLinkProperties(activeNet);
                         if (lp != null && lp.getLinkAddresses() != null && !lp.getLinkAddresses().isEmpty()) {
-                            return lp;
+                            return (LinkProperties) GuestNetworkView.advertiseDns(lp);
                         }
                     }
                     Network[] allNetworks = cm.getAllNetworks();
@@ -281,7 +281,7 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                         for (Network net : allNetworks) {
                             LinkProperties lp = cm.getLinkProperties(net);
                             if (lp != null && lp.getLinkAddresses() != null && !lp.getLinkAddresses().isEmpty()) {
-                                return lp;
+                                return (LinkProperties) GuestNetworkView.advertiseDns(lp);
                             }
                         }
                     }
@@ -350,16 +350,13 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                 }
             }
 
-            List<InetAddress> dnsServers = new ArrayList<>();
             try {
-                dnsServers.add(InetAddress.getByName("8.8.8.8"));
-                dnsServers.add(InetAddress.getByName("8.8.4.4"));
                 Method setDnsServersMethod = linkProperties.getClass().getMethod("setDnsServers", List.class);
-                setDnsServersMethod.invoke(linkProperties, dnsServers);
+                setDnsServersMethod.invoke(linkProperties, GuestNetworkView.advertisedDnsServers());
             } catch (Exception ignored) {
             }
 
-            return linkProperties;
+            return GuestNetworkView.advertiseDns((LinkProperties) linkProperties);
         } catch (Exception e) {
             Slog.w(TAG, "Failed to create LinkProperties via reflection: " + e.getMessage());
             return null;
@@ -606,7 +603,7 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                             if (cm != null) {
                                 LinkProperties lp = cm.getLinkProperties((Network) args[0]);
                                 if (lp != null && lp.getLinkAddresses() != null && !lp.getLinkAddresses().isEmpty()) {
-                                    return lp;
+                                    return GuestNetworkView.advertiseDns(lp);
                                 }
                             }
                         } catch (Throwable ignored) {
@@ -678,14 +675,15 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             try {
-                
-                java.util.List<java.net.InetAddress> dnsServers = new java.util.ArrayList<>();
-                dnsServers.add(java.net.InetAddress.getByName("8.8.8.8"));
-                dnsServers.add(java.net.InetAddress.getByName("8.8.4.4"));
-                Slog.d(TAG, "Returning system DNS servers for sandboxed app");
+                java.util.List<java.net.InetAddress> dnsServers = GuestNetworkView.advertisedDnsServers();
+                Slog.d(TAG, "Returning DNS servers for sandboxed app required="
+                        + GuestNetworkView.isTunnelRequired());
                 return dnsServers;
             } catch (Exception e) {
                 Slog.w(TAG, "Error creating DNS servers list: " + e.getMessage());
+                if (GuestNetworkView.isTunnelRequired() || GuestNetworkView.mustRefuseUnhookedLookups()) {
+                    return GuestNetworkView.advertisedDnsServers();
+                }
                 return method.invoke(who, args);
             }
         }

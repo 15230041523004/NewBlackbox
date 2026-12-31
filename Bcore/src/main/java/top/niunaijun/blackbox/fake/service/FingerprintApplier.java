@@ -281,12 +281,12 @@ public final class FingerprintApplier {
     public static final class PropHook {
         public static String get(String key) {
             String spoofed = GuestFingerprint.get().property(key);
-            if (spoofed != null) return spoofed;
+            if (spoofed != null) return GuestDnsView.rewriteProperty(key, spoofed);
             try {
                 Object value = call(bPropGet, key);
-                return value == null ? "" : value.toString();
+                return GuestDnsView.rewriteProperty(key, value == null ? "" : value.toString());
             } catch (Throwable t) {
-                return "";
+                return GuestDnsView.rewriteProperty(key, "");
             }
         }
     }
@@ -298,12 +298,12 @@ public final class FingerprintApplier {
     public static final class PropDefHook {
         public static String get(String key, String def) {
             String spoofed = GuestFingerprint.get().property(key);
-            if (spoofed != null) return spoofed;
+            if (spoofed != null) return GuestDnsView.rewriteProperty(key, spoofed);
             try {
                 Object value = call(bPropGetDef, key, def);
-                return value == null ? def : value.toString();
+                return GuestDnsView.rewriteProperty(key, value == null ? def : value.toString());
             } catch (Throwable t) {
-                return def;
+                return GuestDnsView.rewriteProperty(key, def);
             }
         }
     }

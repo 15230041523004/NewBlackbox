@@ -21,6 +21,14 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
         mBaseBinder = baseBinder;
     }
 
+    protected void setBaseBinder(IBinder baseBinder) {
+        mBaseBinder = baseBinder;
+    }
+
+    protected IBinder getBaseBinder() {
+        return mBaseBinder;
+    }
+
     @Override
     protected void onBindMethod() {
     }
@@ -28,48 +36,50 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
     @Nullable
     @Override
     public String getInterfaceDescriptor() throws RemoteException {
-        return mBaseBinder.getInterfaceDescriptor();
+        return mBaseBinder == null ? "android.net.IDnsResolver" : mBaseBinder.getInterfaceDescriptor();
     }
 
     @Override
     public boolean pingBinder() {
-        return mBaseBinder.pingBinder();
+        return mBaseBinder != null && mBaseBinder.pingBinder();
     }
 
     @Override
     public boolean isBinderAlive() {
-        return mBaseBinder.isBinderAlive();
+        return mBaseBinder != null && mBaseBinder.isBinderAlive();
     }
 
     @Nullable
     @Override
     public IInterface queryLocalInterface(@NonNull String descriptor) {
-        return (IInterface) getProxyInvocation();
+        Object proxy = getProxyInvocation();
+        return proxy instanceof IInterface ? (IInterface) proxy : null;
     }
 
     @Override
     public void dump(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        mBaseBinder.dump(fd, args);
+        if (mBaseBinder != null) mBaseBinder.dump(fd, args);
     }
 
     @Override
     public void dumpAsync(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        mBaseBinder.dumpAsync(fd, args);
+        if (mBaseBinder != null) mBaseBinder.dumpAsync(fd, args);
     }
 
     @Override
     public boolean transact(int code, @NonNull Parcel data, @Nullable Parcel reply, int flags) throws RemoteException {
+        if (mBaseBinder == null) return false;
         return mBaseBinder.transact(code, data, reply, flags);
     }
 
     @Override
     public void linkToDeath(@NonNull DeathRecipient recipient, int flags) throws RemoteException {
-        mBaseBinder.linkToDeath(recipient, flags);
+        if (mBaseBinder != null) mBaseBinder.linkToDeath(recipient, flags);
     }
 
     @Override
     public boolean unlinkToDeath(@NonNull DeathRecipient recipient, int flags) {
-        return mBaseBinder.unlinkToDeath(recipient, flags);
+        return mBaseBinder != null && mBaseBinder.unlinkToDeath(recipient, flags);
     }
 
 

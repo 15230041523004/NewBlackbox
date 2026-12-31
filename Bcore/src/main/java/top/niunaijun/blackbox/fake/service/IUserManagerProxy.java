@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
 import android.content.Context;
+import android.os.Bundle;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -41,6 +42,19 @@ public class IUserManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             args[0] = BlackBoxCore.getHostPkg();
             return method.invoke(who, args);
+        }
+    }
+
+    /**
+     * UserManager.getApplicationRestrictions() calls this on current Android.
+     * The guest package is not the host, so the system rejects the query and
+     * Brave dies with SecurityException.
+     */
+    @ProxyMethod("getApplicationRestrictionsForUser")
+    public static class GetApplicationRestrictionsForUser extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return new Bundle();
         }
     }
 

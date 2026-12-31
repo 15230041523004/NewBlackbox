@@ -8,6 +8,7 @@
 class FileSystemHook {
 public:
     static void init();
+    static bool resolvHooksReady();
 };
 
 #endif 

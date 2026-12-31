@@ -119,6 +119,10 @@ void enableIO(JNIEnv *env, jclass clazz) {
     nativeHook(env);
 }
 
+jboolean resolvHooksReady(JNIEnv*, jclass) {
+    return FileSystemHook::resolvHooksReady() ? JNI_TRUE : JNI_FALSE;
+}
+
 bool disableHiddenApi(JNIEnv *env, jclass clazz) {
     ALOGD("set disableHiddenApi");
     if(!disable_hidden_api(env)){
@@ -141,6 +145,38 @@ void setHideAdb(JNIEnv*, jclass, jboolean enabled) {
     set_guest_adb_hidden(enabled == JNI_TRUE);
 }
 
+void setGuestTunnelDns(JNIEnv*, jclass, jboolean enabled) {
+    set_guest_tunnel_dns(enabled == JNI_TRUE);
+}
+
+void setResolvGuardOverlay(JNIEnv *env, jclass, jstring path) {
+    if (!path) {
+        set_guest_resolv_overlay("");
+        return;
+    }
+    const char *value = env->GetStringUTFChars(path, nullptr);
+    set_guest_resolv_overlay(value ? value : "");
+    if (value) env->ReleaseStringUTFChars(path, value);
+}
+
+jboolean installResolvFileGuard(JNIEnv*, jclass) {
+    return guest_resolv_file_guard_install() ? JNI_TRUE : JNI_FALSE;
+}
+
+jboolean resolvFileGuardActive(JNIEnv*, jclass) {
+    return guest_resolv_file_guard_active() ? JNI_TRUE : JNI_FALSE;
+}
+
+void setGuestResolvPath(JNIEnv *env, jclass, jstring path) {
+    if (!path) {
+        set_guest_resolv_path("");
+        return;
+    }
+    const char *value = env->GetStringUTFChars(path, nullptr);
+    set_guest_resolv_path(value ? value : "");
+    if (value) env->ReleaseStringUTFChars(path, value);
+}
+
 void updateSpoofedProperty(JNIEnv *env, jclass, jstring key, jstring value) {
     if (!key) return;
     const char *k = env->GetStringUTFChars(key, nullptr);
@@ -153,11 +189,17 @@ void updateSpoofedProperty(JNIEnv *env, jclass, jstring key, jstring value) {
 static JNINativeMethod gMethods[] = {
         {"updateSpoofedProperty", "(Ljava/lang/String;Ljava/lang/String;)V", (void *) updateSpoofedProperty},
         {"setHideAdb", "(Z)V",                                    (void *) setHideAdb},
+        {"setGuestTunnelDns", "(Z)V",                             (void *) setGuestTunnelDns},
+        {"setGuestResolvPath", "(Ljava/lang/String;)V",           (void *) setGuestResolvPath},
+        {"setResolvGuardOverlay", "(Ljava/lang/String;)V",        (void *) setResolvGuardOverlay},
+        {"installResolvFileGuard", "()Z",                         (void *) installResolvFileGuard},
+        {"resolvFileGuardActive", "()Z",                          (void *) resolvFileGuardActive},
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
         {"hideXposed", "()V",                                     (void *) hideXposed},
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
         {"enableIO",   "()V",                                     (void *) enableIO},
+        {"resolvHooksReady", "()Z",                               (void *) resolvHooksReady},
         {"enableMicTap", "(Ljava/lang/String;[BIIIIFFFZ)Z",      (void *) enableMicTap},
         {"processMicBytes", "([BIIII)V",                         (void *) processMicBytes},
         {"processMicShorts", "([SIIII)V",                        (void *) processMicShorts},

@@ -430,6 +430,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
                 if (proxyIntent != null) {
                     args[2] = proxyIntent;
+                    // bindIsolatedService is bindServiceInstance on current Android.
+                    // ProxyService is not isolated, so a leftover instanceName crashes
+                    // Chromium sandbox binds such as Samsung Browser.
+                    clearProxyInstanceName(method, args);
                     return method.invoke(who, args);
                 }
             }
@@ -495,6 +499,19 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
         return -1;
     }
+
+    private static void clearProxyInstanceName(Method method, Object[] args) {
+        if (method == null || args == null || args.length <= 6) {
+            return;
+        }
+        String methodName = method.getName();
+        if (!"bindServiceInstance".equals(methodName) && !"bindIsolatedService".equals(methodName)) {
+            return;
+        }
+        if (args[6] instanceof String) {
+            args[6] = null;
+        }
+    }
     @ProxyMethod("bindService")
     public static class BindService extends MethodHook {
 
@@ -514,6 +531,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
     public static class bindServiceInstance extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            clearProxyInstanceName(method, args);
             return BindServiceCommon(who,method,args,7);
         }
 

@@ -54,8 +54,22 @@ public final class BTlsConfigurationService extends IConfigurationPublisher.Stub
     @Override
     public OperationResult publish(ConfigPublication publication) {
         TlsServiceSecurity.enforceMainCaller();
-        if (publication == null || !publication.getRegistryGeneration().equals(BTlsRouteRegistryService.get().getRegistryGeneration())) {
-            return rejected(publication != null ? publication.getConfig().getScope().getPackageName() : "invalid",
+        if (publication == null) {
+            return rejected("invalid", InterceptionFailureReason.STALE_REGISTRY_GENERATION);
+        }
+        OpaqueId registryGeneration = BTlsRouteRegistryService.get().getRegistryGeneration();
+        if (publication.getConfig().getMode() == InterceptionMode.DISABLED &&
+                !publication.getRegistryGeneration().equals(registryGeneration)) {
+            // Inspector-off guests still need a DISABLED publication. MAIN may not
+            // hold a proxy binding, so the engine stamps the live registry generation.
+            publication = new ConfigPublication(
+                    publication.getConfig(),
+                    registryGeneration,
+                    null,
+                    null,
+                    ProxyCapabilityLevel.LIFECYCLE_ONLY);
+        } else if (!publication.getRegistryGeneration().equals(registryGeneration)) {
+            return rejected(publication.getConfig().getScope().getPackageName(),
                     InterceptionFailureReason.STALE_REGISTRY_GENERATION);
         }
         boolean routingOnly = publication.getConfig().getMode() == InterceptionMode.ROUTING_ONLY;

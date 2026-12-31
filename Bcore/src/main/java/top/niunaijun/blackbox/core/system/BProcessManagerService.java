@@ -40,6 +40,7 @@ public class BProcessManagerService implements ISystemService {
     public static BProcessManagerService sBProcessManagerService = new BProcessManagerService();
     private final Map<Integer, Map<String, ProcessRecord>> mProcessMap = new HashMap<>();
     private final List<ProcessRecord> mPidsSelfLocked = new ArrayList<>();
+    private final Map<Integer, Integer> mDyingStubPids = new HashMap<>();
     private final Object mProcessLock = new Object();
 
     public static BProcessManagerService get() {
@@ -74,34 +75,55 @@ public class BProcessManagerService implements ISystemService {
             if (bpid == -1) {
                 throw new RuntimeException("No processes available");
             }
-            app = new ProcessRecord(info, processName);
-            app.uid = Process.myUid();
-            app.bpid = bpid;
-            app.buid = BPackageManagerService.get().getAppId(packageName);
-            app.callingBUid = getBUidByPidOrPackageName(callingPid, packageName);
-            app.userId = userId;
-
-            bProcess.put(processName, app);
-            mPidsSelfLocked.add(app);
-
-            synchronized (mProcessMap) {
-                mProcessMap.put(buid, bProcess);
-            }
-            if (!initAppProcessL(app)) {
-                
-                bProcess.remove(processName);
-                mPidsSelfLocked.remove(app);
-                app = null;
-            } else {
-                if (app.pid <= 0) {
-                    if (callingPid > 0 && callingPid != Process.myPid()) {
-                        app.pid = callingPid;
-                    } else {
-                        app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+            app = startStubProcessLocked(info, processName, userId, buid, bpid, callingPid, bProcess);
+            if (app == null) {
+                waitForDyingStubSlotsL();
+                int retryBpid = getUsingBPidL();
+                if (retryBpid >= 0 && retryBpid != bpid) {
+                    Slog.d(TAG, "retry init bUid = " + buid + ", bPid = " + retryBpid);
+                    bProcess = mProcessMap.get(buid);
+                    if (bProcess == null) {
+                        bProcess = new HashMap<>();
                     }
+                    app = startStubProcessLocked(info, processName, userId, buid, retryBpid, callingPid, bProcess);
+                } else if (retryBpid >= 0) {
+                    app = startStubProcessLocked(info, processName, userId, buid, retryBpid, callingPid, bProcess);
                 }
             }
         }
+        return app;
+    }
+
+    private ProcessRecord startStubProcessLocked(ApplicationInfo info, String processName, int userId,
+                                                 int buid, int bpid, int callingPid,
+                                                 Map<String, ProcessRecord> bProcess) {
+        ProcessRecord app = new ProcessRecord(info, processName);
+        app.uid = Process.myUid();
+        app.bpid = bpid;
+        app.buid = BPackageManagerService.get().getAppId(info.packageName);
+        app.callingBUid = getBUidByPidOrPackageName(callingPid, info.packageName);
+        app.userId = userId;
+
+        bProcess.put(processName, app);
+        mPidsSelfLocked.add(app);
+
+        synchronized (mProcessMap) {
+            mProcessMap.put(buid, bProcess);
+        }
+        if (!initAppProcessL(app)) {
+            bProcess.remove(processName);
+            mPidsSelfLocked.remove(app);
+            markDyingStubSlotL(app.bpid, app.pid);
+            return null;
+        }
+        if (app.pid <= 0) {
+            if (callingPid > 0 && callingPid != Process.myPid()) {
+                app.pid = callingPid;
+            } else {
+                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+            }
+        }
+        mDyingStubPids.remove(app.bpid);
         return app;
     }
 
@@ -120,13 +142,66 @@ public class BProcessManagerService implements ISystemService {
                 usingPs.add(i);
             }
         }
+        reapDyingStubSlotsL();
+        usingPs.addAll(mDyingStubPids.keySet());
         for (int i = 0; i < ProxyManifest.FREE_COUNT; i++) {
-            if (usingPs.contains(i)) {
+            boolean dyingPidAlive = dyingStubPidAliveL(i);
+            if (!top.niunaijun.blackbox.core.system.am.GuestRelaunchPolicy.stubSlotFree(
+                    usingPs.contains(i), false, mDyingStubPids.containsKey(i), dyingPidAlive)) {
                 continue;
             }
             return i;
         }
         return -1;
+    }
+
+    private void markDyingStubSlotL(int bpid, int pid) {
+        if (bpid < 0) {
+            return;
+        }
+        mDyingStubPids.put(bpid, pid);
+    }
+
+    private boolean dyingStubPidAliveL(int bpid) {
+        Integer pid = mDyingStubPids.get(bpid);
+        if (pid != null && pid > 0 && new File("/proc/" + pid).exists()) {
+            return true;
+        }
+        try {
+            int live = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(bpid));
+            return live > 0 && new File("/proc/" + live).exists();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void reapDyingStubSlotsL() {
+        List<Integer> gone = new ArrayList<>();
+        for (Map.Entry<Integer, Integer> entry : mDyingStubPids.entrySet()) {
+            if (!dyingStubPidAliveL(entry.getKey())) {
+                gone.add(entry.getKey());
+            }
+        }
+        for (Integer bpid : gone) {
+            mDyingStubPids.remove(bpid);
+        }
+    }
+
+    private void waitForDyingStubSlotsL() {
+        long deadline = System.currentTimeMillis() + 1500;
+        while (System.currentTimeMillis() < deadline) {
+            reapDyingStubSlotsL();
+            if (mDyingStubPids.isEmpty()) {
+                return;
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        reapDyingStubSlotsL();
     }
 
     public void restartAppProcess(String packageName, String processName, int userId) {
@@ -152,9 +227,25 @@ public class BProcessManagerService implements ISystemService {
         AppConfig appConfig = record.getClientConfig();
         Bundle bundle = new Bundle();
         bundle.putParcelable(AppConfig.KEY, appConfig);
-        Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
-        IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
-        if (appThread == null || !appThread.isBinderAlive()) {
+        Bundle init = null;
+        IBinder appThread = null;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
+            appThread = BundleCompat.getBinder(init, "_Black_|_client_");
+            boolean binderAlive = appThread != null && appThread.isBinderAlive();
+            if (top.niunaijun.blackbox.core.system.am.GuestRelaunchPolicy.initClientReady(
+                    init != null, appThread != null, binderAlive)) {
+                break;
+            }
+            try {
+                Thread.sleep(50L * (attempt + 1));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (!top.niunaijun.blackbox.core.system.am.GuestRelaunchPolicy.initClientReady(
+                init != null, appThread != null, appThread != null && appThread.isBinderAlive())) {
             return false;
         }
         if (init != null) {
@@ -212,6 +303,7 @@ public class BProcessManagerService implements ISystemService {
                 }
             }
             mPidsSelfLocked.remove(record);
+            mDyingStubPids.remove(record.bpid);
 
             removeProc(record);
             BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
@@ -254,6 +346,7 @@ public class BProcessManagerService implements ISystemService {
             Map<String, ProcessRecord> process = mProcessMap.get(buid);
             if (process != null) {
                 for (ProcessRecord value : process.values()) {
+                    markDyingStubSlotL(value.bpid, value.pid);
                     value.kill();
                     mPidsSelfLocked.remove(value);
                 }
@@ -261,6 +354,7 @@ public class BProcessManagerService implements ISystemService {
             }
             for (ProcessRecord record : new ArrayList<>(mPidsSelfLocked)) {
                 if (record.userId == userId && packageName.equals(record.getPackageName())) {
+                    markDyingStubSlotL(record.bpid, record.pid);
                     record.kill();
                     mPidsSelfLocked.remove(record);
                 }

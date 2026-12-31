@@ -5,6 +5,8 @@
 #include <dlfcn.h>
 #include "Dobby/dobby.h"
 #include "VirtualSpoof.h"
+#include "../Hook/FileSystemHook.h"
+#include "../Hook/ResolvFileGuard.h"
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -42,8 +44,58 @@ SpoofedProp spoofed_props[] = {
 
 
 static std::atomic<bool> hide_guest_adb{false};
+static std::atomic<bool> guest_tunnel_dns{false};
+static std::string guest_resolv_path;
+static std::mutex resolv_mutex;
 static std::unordered_map<std::string, std::string> dynamic_props;
 static std::mutex props_mutex;
+
+void set_guest_tunnel_dns(bool enabled) {
+    guest_tunnel_dns.store(enabled, std::memory_order_release);
+    if (enabled) {
+        resolv_file_guard_install();
+    }
+}
+
+void set_guest_resolv_path(const char* path) {
+    std::lock_guard<std::mutex> lock(resolv_mutex);
+    guest_resolv_path = path ? path : "";
+}
+
+bool guest_tunnel_dns_enabled() {
+    return guest_tunnel_dns.load(std::memory_order_acquire);
+}
+
+static const char kGuestResolvDenied[] = "/blackbox-dns-denied/resolv.conf";
+
+const char* guest_resolv_redirect(const char* path) {
+    if (!path || !guest_tunnel_dns_enabled()) return path;
+    if (strcmp(path, "/etc/resolv.conf") != 0 && strcmp(path, "/system/etc/resolv.conf") != 0) {
+        return path;
+    }
+    if (!FileSystemHook::resolvHooksReady()) return kGuestResolvDenied;
+    thread_local std::string redirected;
+    std::lock_guard<std::mutex> lock(resolv_mutex);
+    if (guest_resolv_path.empty()) return kGuestResolvDenied;
+    redirected = guest_resolv_path;
+    return redirected.c_str();
+}
+
+bool guest_resolv_denied(const char* path) {
+    return path && strcmp(path, kGuestResolvDenied) == 0;
+}
+
+void set_guest_resolv_overlay(const char* path) {
+    resolv_file_guard_set_overlay(path);
+}
+
+bool guest_resolv_file_guard_install() {
+    return resolv_file_guard_install();
+}
+
+bool guest_resolv_file_guard_active() {
+    return resolv_file_guard_active();
+}
 
 void set_guest_adb_hidden(bool enabled) {
     hide_guest_adb.store(enabled, std::memory_order_release);
@@ -70,6 +122,12 @@ static const SpoofedProp debug_props[] = {
 
 static const char* override_property(const char* name, bool include_legacy_device_spoof = true) {
     if (!name) return nullptr;
+    if (guest_tunnel_dns_enabled()) {
+        if (strcmp(name, "net.dns1") == 0) return "172.19.0.1";
+        if (strcmp(name, "net.dns2") == 0 || strcmp(name, "net.dns3") == 0 || strcmp(name, "net.dns4") == 0) {
+            return "";
+        }
+    }
     if (hide_guest_adb.load(std::memory_order_acquire)) {
         for (const auto& prop : debug_props) {
             if (!prop.key) break;
